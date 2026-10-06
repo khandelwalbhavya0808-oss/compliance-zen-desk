@@ -1,184 +1,523 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
-import { PageHeader } from "@/components/app-shell";
-import { CountryTag, DemoTag } from "@/components/status";
-import { entities, monitoredCountries, teamMembers } from "@/lib/demo-data";
+import { useState, type FormEvent } from "react";
+import { toast } from "sonner";
+
+import { PageHeader, PermissionHint, RequirePermission } from "@/components/app-shell";
+import { ActionButton, SelectInput, TextInput, Toggle } from "@/components/actions";
+import {
+  AsyncSection,
+  DefinitionRow,
+  EmptyState,
+  FormNotice,
+  Panel,
+  PanelBody,
+} from "@/components/panels";
+import { CountryTag, InlineNote, MonitoringTag, RoleTag } from "@/components/status";
+import { formatDate, relativeTime } from "@/lib/format";
+import {
+  useInviteUser,
+  useNotificationSettings,
+  useOrganization,
+  organizationQueryOptions,
+  useSession,
+  useSetNotificationPreference,
+  useTeam,
+  useUpdateOrganization,
+  useUpdateUserRole,
+} from "@/lib/api";
+import {
+  NOTIFICATION_TYPE_DESCRIPTIONS,
+  NOTIFICATION_TYPE_LABELS,
+  ROLE_DESCRIPTIONS,
+  ROLE_LABELS,
+  ROLES,
+  type NotificationType,
+  type Role,
+} from "@/shared/types";
+import { can } from "@/shared/permissions";
 
 export const Route = createFileRoute("/app/settings")({
+  loader: ({ context }) => context.queryClient.ensureQueryData(organizationQueryOptions()),
   head: () => ({
     meta: [
-      { title: "Settings — Meridian" },
+      { title: "Settings — Kindred" },
       {
         name: "description",
-        content: "Manage your organisation, entities, users and roles, monitored countries and notifications.",
-      },
-      { property: "og:title", content: "Settings — Meridian" },
-      {
-        property: "og:description",
-        content: "Organisation, users and roles, monitored countries and notification preferences.",
+        content: "Organisation, users and roles, coverage and notification preferences.",
       },
     ],
   }),
   component: SettingsPage,
 });
 
-const tabs = ["Organisation", "Users & roles", "Countries", "Notifications"] as const;
+const TABS = ["Organisation", "Users & roles", "Coverage", "Notifications"] as const;
 
 function SettingsPage() {
-  const [tab, setTab] = useState<(typeof tabs)[number]>("Organisation");
+  const [tab, setTab] = useState<(typeof TABS)[number]>("Organisation");
 
   return (
     <>
-      <PageHeader eyebrow="Configuration" title="Settings" actions={<DemoTag />} />
+      <PageHeader eyebrow="Configuration" title="Settings" />
 
       <div className="px-5 py-8 sm:px-8">
         <div className="flex flex-wrap gap-2 border-b border-border pb-4">
-          {tabs.map((t) => (
+          {TABS.map((option) => (
             <button
-              key={t}
-              onClick={() => setTab(t)}
+              key={option}
+              onClick={() => setTab(option)}
               className={
                 "rounded-md px-3 py-1.5 text-sm transition-colors " +
-                (tab === t ? "bg-espresso text-primary-foreground" : "text-muted-foreground hover:bg-accent")
+                (tab === option
+                  ? "bg-espresso text-primary-foreground"
+                  : "text-muted-foreground hover:bg-accent")
               }
             >
-              {t}
+              {option}
             </button>
           ))}
         </div>
 
-        <div className="mt-6 space-y-6">
-          {tab === "Organisation" && (
-            <>
-              <Card title="Company information">
-                <dl className="grid gap-4 sm:grid-cols-2">
-                  <Row k="Legal name" v="Northbeam Group Holdings" />
-                  <Row k="Headquarters" v="Amsterdam, Netherlands" />
-                  <Row k="Employees covered" v="268" />
-                  <Row k="Plan" v="Enterprise" />
-                </dl>
-              </Card>
-              <Card title="Entities">
-                <ul className="divide-y divide-border">
-                  {entities.map((e) => (
-                    <li key={e.name} className="flex items-center justify-between py-3 text-sm">
-                      <span className="font-medium text-ink">{e.name}</span>
-                      <span className="text-muted-foreground">
-                        {e.country} · {e.employees} employees
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </Card>
-            </>
-          )}
-
-          {tab === "Users & roles" && (
-            <Card title="Users & roles">
-              <ul className="divide-y divide-border">
-                {teamMembers.map((m) => (
-                  <li key={m.email} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                    <span>
-                      <span className="block text-sm font-medium text-ink">{m.name}</span>
-                      <span className="block text-xs text-muted-foreground">{m.email}</span>
-                    </span>
-                    <span className="flex items-center gap-4">
-                      <span className="rounded-sm border border-border bg-secondary px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.07em] text-espresso">
-                        {m.role}
-                      </span>
-                      <span className="text-xs text-muted-foreground">{m.lastActive}</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-4 border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground">
-                Roles: Admin manages settings and users · HR manages employees and contracts · Legal approves
-                clause changes · Reviewer comments and drafts · Viewer has read-only access.
-              </p>
-            </Card>
-          )}
-
-          {tab === "Countries" && (
-            <Card title="Countries monitored">
-              <ul className="grid gap-px bg-border sm:grid-cols-2">
-                {monitoredCountries.map((c) => (
-                  <li key={c.country} className="flex items-center justify-between bg-card px-1 py-3">
-                    <CountryTag flag={c.flag} country={c.country} />
-                    <span className="text-xs text-muted-foreground">
-                      {c.employees} staff · {c.changes} open change{c.changes === 1 ? "" : "s"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
-
-          {tab === "Notifications" && (
-            <Card title="Notifications">
-              <ul className="divide-y divide-border">
-                {[
-                  ["Email alerts", "Send compliance emails to my work address", true],
-                  ["Compliance alerts", "Notify me when a change affects a contract I own", true],
-                  ["Contract review reminders", "Remind reviewers 7 days before an effective date", true],
-                  ["Regulatory-change notifications", "Notify me of every detected change, including low severity", false],
-                ].map(([title, desc, on]) => (
-                  <Toggle key={String(title)} title={String(title)} desc={String(desc)} initial={Boolean(on)} />
-                ))}
-              </ul>
-            </Card>
-          )}
+        <div className="mt-6 max-w-4xl space-y-6">
+          {tab === "Organisation" && <OrganisationTab />}
+          {tab === "Users & roles" && <TeamTab />}
+          {tab === "Coverage" && <CoverageTab />}
+          {tab === "Notifications" && <NotificationsTab />}
         </div>
       </div>
     </>
   );
 }
 
-function Toggle({ title, desc, initial }: { title: string; desc: string; initial: boolean }) {
-  const [on, setOn] = useState(initial);
+function OrganisationTab() {
+  const query = useOrganization();
+  const update = useUpdateOrganization();
+  const [form, setForm] = useState<{ name: string; headquarters: string } | null>(null);
+
+  const organization = query.data?.organization;
+  const values = form ?? {
+    name: organization?.name ?? "",
+    headquarters: organization?.headquarters ?? "",
+  };
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    update.mutate(values, {
+      onSuccess: () => {
+        setForm(null);
+        toast.success("Organisation updated");
+      },
+      onError: (error) => toast.error(error.message),
+    });
+  }
+
   return (
-    <li className="flex items-center justify-between gap-4 py-4">
-      <span>
-        <span className="block text-sm font-medium text-ink">{title}</span>
-        <span className="block text-xs text-muted-foreground">{desc}</span>
-      </span>
-      <button
-        role="switch"
-        aria-checked={on}
-        aria-label={title}
-        onClick={() => setOn((v) => !v)}
-        className={
-          "relative h-6 w-11 shrink-0 rounded-full border transition-colors " +
-          (on ? "border-sage bg-sage" : "border-border bg-muted")
+    <AsyncSection query={query} empty={null}>
+      {(data) => (
+        <>
+          <Panel title="Company information">
+            <RequirePermission
+              permission="organization:update"
+              fallback={
+                <PanelBody>
+                  <dl className="grid gap-4 sm:grid-cols-2">
+                    <DefinitionRow label="Legal name" value={data.organization.name} />
+                    <DefinitionRow
+                      label="Headquarters"
+                      value={data.organization.headquarters ?? "—"}
+                    />
+                    <DefinitionRow
+                      label="Employees covered"
+                      value={String(data.organization.employeeCount)}
+                    />
+                    <DefinitionRow
+                      label="Contracts tracked"
+                      value={String(data.organization.contractCount)}
+                    />
+                  </dl>
+                  <div className="mt-4">
+                    <PermissionHint>
+                      Only an Admin or Owner can change these details.
+                    </PermissionHint>
+                  </div>
+                </PanelBody>
+              }
+            >
+              <form onSubmit={submit}>
+                <PanelBody className="space-y-4">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <TextInput
+                      label="Legal name"
+                      value={values.name}
+                      onChange={(event) => setForm({ ...values, name: event.target.value })}
+                    />
+                    <TextInput
+                      label="Headquarters"
+                      value={values.headquarters}
+                      onChange={(event) => setForm({ ...values, headquarters: event.target.value })}
+                    />
+                  </div>
+                  <dl className="grid gap-4 border-t border-border pt-4 sm:grid-cols-3">
+                    <DefinitionRow
+                      label="Employees covered"
+                      value={String(data.organization.employeeCount)}
+                    />
+                    <DefinitionRow
+                      label="Contracts tracked"
+                      value={String(data.organization.contractCount)}
+                    />
+                    <DefinitionRow
+                      label="Created"
+                      value={formatDate(data.organization.createdAt)}
+                    />
+                  </dl>
+                  <FormNotice error={update.error} />
+                  <ActionButton
+                    type="submit"
+                    variant="primary"
+                    loading={update.isPending}
+                    disabled={form === null}
+                  >
+                    Save changes
+                  </ActionButton>
+                </PanelBody>
+              </form>
+            </RequirePermission>
+          </Panel>
+
+          <Panel title="Employing entities" className="mt-6">
+            {data.entities.length === 0 ? (
+              <EmptyState
+                title="No entities recorded"
+                description="Entities are the legal employers of record."
+              />
+            ) : (
+              <ul className="divide-y divide-border">
+                {data.entities.map((entity) => (
+                  <li
+                    key={entity.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
+                  >
+                    <span className="text-sm font-medium text-ink">{entity.name}</span>
+                    <span className="flex items-center gap-4">
+                      <CountryTag code={entity.countryCode} name={entity.countryName} />
+                      <span className="text-xs text-muted-foreground">
+                        {entity.employeeCount} employee{entity.employeeCount === 1 ? "" : "s"}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+        </>
+      )}
+    </AsyncSection>
+  );
+}
+
+function TeamTab() {
+  const query = useTeam();
+  const session = useSession();
+  const invite = useInviteUser();
+  const updateRole = useUpdateUserRole();
+
+  const [form, setForm] = useState({ name: "", email: "", role: "hr" as Role });
+  const currentRole = session.data?.authenticated ? session.data.user.role : "viewer";
+  const canManage = can(currentRole, "users:update_role");
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    invite.mutate(form, {
+      onSuccess: () => {
+        toast.success(`${form.name} invited`, {
+          description: "They can sign in with a magic link sent to that address.",
+        });
+        setForm({ name: "", email: "", role: "hr" });
+      },
+      onError: (error) => toast.error(error.message),
+    });
+  }
+
+  return (
+    <>
+      <Panel title="People with access">
+        <AsyncSection
+          query={query}
+          isEmpty={(data) => data.length === 0}
+          empty={<EmptyState title="No users yet" />}
+        >
+          {(members) => (
+            <ul className="divide-y divide-border">
+              {members.map((member) => (
+                <li
+                  key={member.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium text-ink">
+                      {member.name}
+                    </span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {member.email}
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-4">
+                    <span className="text-xs text-muted-foreground">
+                      {member.status === "invited"
+                        ? "Invited"
+                        : `Active ${relativeTime(member.lastActiveAt)}`}
+                    </span>
+                    {canManage ? (
+                      <select
+                        value={member.role}
+                        disabled={updateRole.isPending}
+                        onChange={(event) =>
+                          updateRole.mutate(
+                            { userId: member.id, role: event.target.value },
+                            {
+                              onSuccess: () =>
+                                toast.success(`${member.name} is now ${event.target.value}`),
+                              onError: (error) => toast.error(error.message),
+                            },
+                          )
+                        }
+                        className="rounded-md border border-border bg-card px-2 py-1 text-xs outline-none focus:border-terracotta"
+                      >
+                        {ROLES.map((role) => (
+                          <option key={role} value={role}>
+                            {ROLE_LABELS[role]}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <RoleTag role={ROLE_LABELS[member.role]} />
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </AsyncSection>
+
+        <PanelBody className="border-t border-border">
+          <p className="label-caps">What each role can do</p>
+          <dl className="mt-3 space-y-2">
+            {ROLES.map((role) => (
+              <div key={role} className="flex flex-wrap gap-x-3 text-sm">
+                <dt className="w-20 shrink-0 font-medium text-ink">{ROLE_LABELS[role]}</dt>
+                <dd className="flex-1 text-muted-foreground">{ROLE_DESCRIPTIONS[role]}</dd>
+              </div>
+            ))}
+          </dl>
+        </PanelBody>
+      </Panel>
+
+      <RequirePermission
+        permission="users:invite"
+        fallback={
+          <div className="mt-6">
+            <PermissionHint>
+              Only an Admin or Owner can invite colleagues or change roles.
+            </PermissionHint>
+          </div>
         }
       >
-        <span
-          className={
-            "absolute top-0.5 h-4.5 w-4.5 rounded-full bg-card transition-transform " +
-            (on ? "translate-x-5.5" : "translate-x-0.5")
-          }
-          style={{ height: "1.125rem", width: "1.125rem" }}
-        />
-      </button>
-    </li>
+        <Panel title="Invite a colleague" className="mt-6">
+          <form onSubmit={submit}>
+            <PanelBody className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-3">
+                <TextInput
+                  label="Name"
+                  required
+                  value={form.name}
+                  onChange={(event) => setForm({ ...form, name: event.target.value })}
+                />
+                <TextInput
+                  label="Work email"
+                  type="email"
+                  required
+                  value={form.email}
+                  onChange={(event) => setForm({ ...form, email: event.target.value })}
+                />
+                <SelectInput
+                  label="Role"
+                  value={form.role}
+                  onChange={(event) => setForm({ ...form, role: event.target.value as Role })}
+                >
+                  {ROLES.filter((role) => role !== "owner").map((role) => (
+                    <option key={role} value={role}>
+                      {ROLE_LABELS[role]}
+                    </option>
+                  ))}
+                </SelectInput>
+              </div>
+              <FormNotice error={invite.error} />
+              <ActionButton type="submit" variant="primary" loading={invite.isPending}>
+                Send invitation
+              </ActionButton>
+            </PanelBody>
+          </form>
+        </Panel>
+      </RequirePermission>
+    </>
   );
 }
 
-function Card({ title, children }: { title: string; children: React.ReactNode }) {
+function CoverageTab() {
+  const query = useOrganization();
+
   return (
-    <section className="overflow-hidden rounded-lg border border-border bg-card">
-      <div className="border-b border-border bg-secondary/60 px-5 py-3">
-        <h2 className="font-display text-sm font-semibold tracking-wide text-ink">{title}</h2>
-      </div>
-      <div className="px-5 py-5">{children}</div>
-    </section>
+    <AsyncSection query={query} empty={null}>
+      {(data) => (
+        <Panel
+          title="Countries you employ in"
+          description="Monitoring is active where Kindred has a rule pack. Everywhere else, contracts are stored and versioned but no regulations are checked."
+        >
+          {data.coverage.length === 0 ? (
+            <EmptyState title="No employees recorded yet" />
+          ) : (
+            <ul className="divide-y divide-border">
+              {data.coverage.map((country) => (
+                <li
+                  key={country.code}
+                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
+                >
+                  <span>
+                    <CountryTag code={country.code} name={country.name} />
+                    <span className="mt-0.5 block">
+                      <MonitoringTag monitored={country.monitored} />
+                    </span>
+                  </span>
+                  <span className="text-right text-xs text-muted-foreground">
+                    <span className="block">
+                      {country.employees} employee{country.employees === 1 ? "" : "s"} ·{" "}
+                      {country.contracts} contract
+                      {country.contracts === 1 ? "" : "s"}
+                    </span>
+                    <span className="block">
+                      {country.changes} tracked change{country.changes === 1 ? "" : "s"}
+                      {country.openIssues > 0 && (
+                        <span className="ml-2 font-semibold text-terracotta">
+                          {country.openIssues} open
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      )}
+    </AsyncSection>
   );
 }
 
-function Row({ k, v }: { k: string; v: string }) {
+function NotificationsTab() {
+  const query = useNotificationSettings();
+  const setPreference = useSetNotificationPreference();
+
   return (
-    <div className="flex items-start justify-between gap-3 text-sm">
-      <dt className="text-muted-foreground">{k}</dt>
-      <dd className="text-right font-medium text-ink">{v}</dd>
-    </div>
+    <AsyncSection query={query} empty={null}>
+      {(data) => (
+        <>
+          <Panel
+            title="What you are told about"
+            description="These preferences apply to your account only."
+          >
+            <ul className="divide-y divide-border">
+              {data.preferences.map((preference) => (
+                <li
+                  key={preference.type}
+                  className="flex flex-wrap items-center justify-between gap-4 px-5 py-4"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium text-ink">
+                      {NOTIFICATION_TYPE_LABELS[preference.type as NotificationType]}
+                    </span>
+                    <span className="block text-xs leading-relaxed text-muted-foreground">
+                      {NOTIFICATION_TYPE_DESCRIPTIONS[preference.type as NotificationType]}
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-5">
+                    <span className="flex items-center gap-2">
+                      <span className="label-caps">In app</span>
+                      <Toggle
+                        label={`In-app for ${preference.type}`}
+                        checked={preference.inAppEnabled}
+                        disabled={setPreference.isPending}
+                        onChange={(value) =>
+                          setPreference.mutate({ type: preference.type, inAppEnabled: value })
+                        }
+                      />
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <span className="label-caps">Email</span>
+                      <Toggle
+                        label={`Email for ${preference.type}`}
+                        checked={preference.emailEnabled}
+                        disabled={setPreference.isPending}
+                        onChange={(value) =>
+                          setPreference.mutate({ type: preference.type, emailEnabled: value })
+                        }
+                      />
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+
+          <Panel
+            title="Email delivery"
+            description="Every message is written to an outbox before it is sent, so a delivery failure is visible rather than lost."
+            className="mt-6"
+          >
+            {data.outbox.length === 0 ? (
+              <PanelBody>
+                <InlineNote>
+                  No email has been queued yet. Without a configured mail provider the outbox is the
+                  delivery target — set EMAIL_WEBHOOK_URL to hand messages to a real provider.
+                </InlineNote>
+              </PanelBody>
+            ) : (
+              <ul className="divide-y divide-border">
+                {data.outbox.map((entry) => (
+                  <li
+                    key={entry.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm text-foreground">
+                        {entry.subject}
+                      </span>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {entry.toEmail}
+                      </span>
+                    </span>
+                    <span className="text-right text-xs">
+                      <span
+                        className={
+                          entry.status === "failed"
+                            ? "font-semibold text-terracotta"
+                            : entry.status === "sent"
+                              ? "font-semibold text-sage"
+                              : "text-muted-foreground"
+                        }
+                      >
+                        {entry.status}
+                      </span>
+                      <span className="block text-muted-foreground">
+                        via {entry.provider} · {relativeTime(entry.createdAt)}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+        </>
+      )}
+    </AsyncSection>
   );
 }

@@ -13,15 +13,23 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppRouteImport } from './routes/app'
 import { Route as DemoRouteImport } from './routes/demo'
 import { Route as HowItWorksRouteImport } from './routes/how-it-works'
+import { Route as SignInRouteImport } from './routes/sign-in'
+import { Route as SignUpRouteImport } from './routes/sign-up'
 import { Route as AppIndexRouteImport } from './routes/app.index'
 import { Route as AppAuditRouteImport } from './routes/app.audit'
+import { Route as AppMonitoringRouteImport } from './routes/app.monitoring'
+import { Route as AppNotificationsRouteImport } from './routes/app.notifications'
 import { Route as AppSettingsRouteImport } from './routes/app.settings'
+import { Route as SignInLinkRouteImport } from './routes/sign-in.link'
 import { Route as AppChangesIndexRouteImport } from './routes/app.changes.index'
 import { Route as AppChangesChangeIdRouteImport } from './routes/app.changes.$changeId'
 import { Route as AppContractsIndexRouteImport } from './routes/app.contracts.index'
+import { Route as AppContractsContractIdRouteImport } from './routes/app.contracts.$contractId'
+import { Route as AppContractsUploadRouteImport } from './routes/app.contracts.upload'
 import { Route as AppEmployeesIndexRouteImport } from './routes/app.employees.index'
 import { Route as AppEmployeesEmployeeIdRouteImport } from './routes/app.employees.$employeeId'
-import { Route as AppContractsContractIdReviewRouteImport } from './routes/app.contracts.$contractId.review'
+import { Route as AppIssuesIndexRouteImport } from './routes/app.issues.index'
+import { Route as AppIssuesIssueIdRouteImport } from './routes/app.issues.$issueId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -43,6 +51,16 @@ const HowItWorksRoute = HowItWorksRouteImport.update({
   path: '/how-it-works',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SignInRoute = SignInRouteImport.update({
+  id: '/sign-in',
+  path: '/sign-in',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignUpRoute = SignUpRouteImport.update({
+  id: '/sign-up',
+  path: '/sign-up',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -53,10 +71,25 @@ const AppAuditRoute = AppAuditRouteImport.update({
   path: '/audit',
   getParentRoute: () => AppRoute,
 } as any)
+const AppMonitoringRoute = AppMonitoringRouteImport.update({
+  id: '/monitoring',
+  path: '/monitoring',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppNotificationsRoute = AppNotificationsRouteImport.update({
+  id: '/notifications',
+  path: '/notifications',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSettingsRoute = AppSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
   getParentRoute: () => AppRoute,
+} as any)
+const SignInLinkRoute = SignInLinkRouteImport.update({
+  id: '/link',
+  path: '/link',
+  getParentRoute: () => SignInRoute,
 } as any)
 const AppChangesIndexRoute = AppChangesIndexRouteImport.update({
   id: '/changes/',
@@ -73,6 +106,16 @@ const AppContractsIndexRoute = AppContractsIndexRouteImport.update({
   path: '/contracts/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppContractsContractIdRoute = AppContractsContractIdRouteImport.update({
+  id: '/contracts/$contractId',
+  path: '/contracts/$contractId',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppContractsUploadRoute = AppContractsUploadRouteImport.update({
+  id: '/contracts/upload',
+  path: '/contracts/upload',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppEmployeesIndexRoute = AppEmployeesIndexRouteImport.update({
   id: '/employees/',
   path: '/employees/',
@@ -83,41 +126,61 @@ const AppEmployeesEmployeeIdRoute = AppEmployeesEmployeeIdRouteImport.update({
   path: '/employees/$employeeId',
   getParentRoute: () => AppRoute,
 } as any)
-const AppContractsContractIdReviewRoute =
-  AppContractsContractIdReviewRouteImport.update({
-    id: '/contracts/$contractId/review',
-    path: '/contracts/$contractId/review',
-    getParentRoute: () => AppRoute,
-  } as any)
+const AppIssuesIndexRoute = AppIssuesIndexRouteImport.update({
+  id: '/issues/',
+  path: '/issues/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppIssuesIssueIdRoute = AppIssuesIssueIdRouteImport.update({
+  id: '/issues/$issueId',
+  path: '/issues/$issueId',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/app': typeof AppRouteWithChildren
   '/demo': typeof DemoRoute
   '/how-it-works': typeof HowItWorksRoute
+  '/sign-in': typeof SignInRouteWithChildren
+  '/sign-up': typeof SignUpRoute
   '/app/audit': typeof AppAuditRoute
+  '/app/monitoring': typeof AppMonitoringRoute
+  '/app/notifications': typeof AppNotificationsRoute
   '/app/settings': typeof AppSettingsRoute
+  '/sign-in/link': typeof SignInLinkRoute
   '/app/': typeof AppIndexRoute
   '/app/changes/$changeId': typeof AppChangesChangeIdRoute
+  '/app/contracts/$contractId': typeof AppContractsContractIdRoute
+  '/app/contracts/upload': typeof AppContractsUploadRoute
   '/app/employees/$employeeId': typeof AppEmployeesEmployeeIdRoute
+  '/app/issues/$issueId': typeof AppIssuesIssueIdRoute
   '/app/changes/': typeof AppChangesIndexRoute
   '/app/contracts/': typeof AppContractsIndexRoute
   '/app/employees/': typeof AppEmployeesIndexRoute
-  '/app/contracts/$contractId/review': typeof AppContractsContractIdReviewRoute
+  '/app/issues/': typeof AppIssuesIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/demo': typeof DemoRoute
   '/how-it-works': typeof HowItWorksRoute
+  '/sign-in': typeof SignInRouteWithChildren
+  '/sign-up': typeof SignUpRoute
   '/app/audit': typeof AppAuditRoute
+  '/app/monitoring': typeof AppMonitoringRoute
+  '/app/notifications': typeof AppNotificationsRoute
   '/app/settings': typeof AppSettingsRoute
+  '/sign-in/link': typeof SignInLinkRoute
   '/app': typeof AppIndexRoute
   '/app/changes/$changeId': typeof AppChangesChangeIdRoute
+  '/app/contracts/$contractId': typeof AppContractsContractIdRoute
+  '/app/contracts/upload': typeof AppContractsUploadRoute
   '/app/employees/$employeeId': typeof AppEmployeesEmployeeIdRoute
+  '/app/issues/$issueId': typeof AppIssuesIssueIdRoute
   '/app/changes': typeof AppChangesIndexRoute
   '/app/contracts': typeof AppContractsIndexRoute
   '/app/employees': typeof AppEmployeesIndexRoute
-  '/app/contracts/$contractId/review': typeof AppContractsContractIdReviewRoute
+  '/app/issues': typeof AppIssuesIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -125,15 +188,23 @@ export interface FileRoutesById {
   '/app': typeof AppRouteWithChildren
   '/demo': typeof DemoRoute
   '/how-it-works': typeof HowItWorksRoute
+  '/sign-in': typeof SignInRouteWithChildren
+  '/sign-up': typeof SignUpRoute
   '/app/audit': typeof AppAuditRoute
+  '/app/monitoring': typeof AppMonitoringRoute
+  '/app/notifications': typeof AppNotificationsRoute
   '/app/settings': typeof AppSettingsRoute
+  '/sign-in/link': typeof SignInLinkRoute
   '/app/': typeof AppIndexRoute
   '/app/changes/$changeId': typeof AppChangesChangeIdRoute
+  '/app/contracts/$contractId': typeof AppContractsContractIdRoute
+  '/app/contracts/upload': typeof AppContractsUploadRoute
   '/app/employees/$employeeId': typeof AppEmployeesEmployeeIdRoute
+  '/app/issues/$issueId': typeof AppIssuesIssueIdRoute
   '/app/changes/': typeof AppChangesIndexRoute
   '/app/contracts/': typeof AppContractsIndexRoute
   '/app/employees/': typeof AppEmployeesIndexRoute
-  '/app/contracts/$contractId/review': typeof AppContractsContractIdReviewRoute
+  '/app/issues/': typeof AppIssuesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -142,44 +213,68 @@ export interface FileRouteTypes {
     | '/app'
     | '/demo'
     | '/how-it-works'
+    | '/sign-in'
+    | '/sign-up'
     | '/app/audit'
+    | '/app/monitoring'
+    | '/app/notifications'
     | '/app/settings'
+    | '/sign-in/link'
     | '/app/'
     | '/app/changes/$changeId'
+    | '/app/contracts/$contractId'
+    | '/app/contracts/upload'
     | '/app/employees/$employeeId'
+    | '/app/issues/$issueId'
     | '/app/changes/'
     | '/app/contracts/'
     | '/app/employees/'
-    | '/app/contracts/$contractId/review'
+    | '/app/issues/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/demo'
     | '/how-it-works'
+    | '/sign-in'
+    | '/sign-up'
     | '/app/audit'
+    | '/app/monitoring'
+    | '/app/notifications'
     | '/app/settings'
+    | '/sign-in/link'
     | '/app'
     | '/app/changes/$changeId'
+    | '/app/contracts/$contractId'
+    | '/app/contracts/upload'
     | '/app/employees/$employeeId'
+    | '/app/issues/$issueId'
     | '/app/changes'
     | '/app/contracts'
     | '/app/employees'
-    | '/app/contracts/$contractId/review'
+    | '/app/issues'
   id:
     | '__root__'
     | '/'
     | '/app'
     | '/demo'
     | '/how-it-works'
+    | '/sign-in'
+    | '/sign-up'
     | '/app/audit'
+    | '/app/monitoring'
+    | '/app/notifications'
     | '/app/settings'
+    | '/sign-in/link'
     | '/app/'
     | '/app/changes/$changeId'
+    | '/app/contracts/$contractId'
+    | '/app/contracts/upload'
     | '/app/employees/$employeeId'
+    | '/app/issues/$issueId'
     | '/app/changes/'
     | '/app/contracts/'
     | '/app/employees/'
-    | '/app/contracts/$contractId/review'
+    | '/app/issues/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -187,6 +282,8 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   DemoRoute: typeof DemoRoute
   HowItWorksRoute: typeof HowItWorksRoute
+  SignInRoute: typeof SignInRouteWithChildren
+  SignUpRoute: typeof SignUpRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -219,6 +316,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HowItWorksRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/sign-in': {
+      id: '/sign-in'
+      path: '/sign-in'
+      fullPath: '/sign-in'
+      preLoaderRoute: typeof SignInRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sign-up': {
+      id: '/sign-up'
+      path: '/sign-up'
+      fullPath: '/sign-up'
+      preLoaderRoute: typeof SignUpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/app/': {
       id: '/app/'
       path: '/'
@@ -233,12 +344,33 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAuditRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/monitoring': {
+      id: '/app/monitoring'
+      path: '/monitoring'
+      fullPath: '/app/monitoring'
+      preLoaderRoute: typeof AppMonitoringRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/notifications': {
+      id: '/app/notifications'
+      path: '/notifications'
+      fullPath: '/app/notifications'
+      preLoaderRoute: typeof AppNotificationsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/settings': {
       id: '/app/settings'
       path: '/settings'
       fullPath: '/app/settings'
       preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
+    }
+    '/sign-in/link': {
+      id: '/sign-in/link'
+      path: '/link'
+      fullPath: '/sign-in/link'
+      preLoaderRoute: typeof SignInLinkRouteImport
+      parentRoute: typeof SignInRoute
     }
     '/app/changes/': {
       id: '/app/changes/'
@@ -261,6 +393,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppContractsIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/contracts/$contractId': {
+      id: '/app/contracts/$contractId'
+      path: '/contracts/$contractId'
+      fullPath: '/app/contracts/$contractId'
+      preLoaderRoute: typeof AppContractsContractIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/contracts/upload': {
+      id: '/app/contracts/upload'
+      path: '/contracts/upload'
+      fullPath: '/app/contracts/upload'
+      preLoaderRoute: typeof AppContractsUploadRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/employees/': {
       id: '/app/employees/'
       path: '/employees'
@@ -275,11 +421,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppEmployeesEmployeeIdRouteImport
       parentRoute: typeof AppRoute
     }
-    '/app/contracts/$contractId/review': {
-      id: '/app/contracts/$contractId/review'
-      path: '/contracts/$contractId/review'
-      fullPath: '/app/contracts/$contractId/review'
-      preLoaderRoute: typeof AppContractsContractIdReviewRouteImport
+    '/app/issues/': {
+      id: '/app/issues/'
+      path: '/issues'
+      fullPath: '/app/issues/'
+      preLoaderRoute: typeof AppIssuesIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/issues/$issueId': {
+      id: '/app/issues/$issueId'
+      path: '/issues/$issueId'
+      fullPath: '/app/issues/$issueId'
+      preLoaderRoute: typeof AppIssuesIssueIdRouteImport
       parentRoute: typeof AppRoute
     }
   }
@@ -287,35 +440,58 @@ declare module '@tanstack/react-router' {
 
 interface AppRouteChildren {
   AppAuditRoute: typeof AppAuditRoute
+  AppMonitoringRoute: typeof AppMonitoringRoute
+  AppNotificationsRoute: typeof AppNotificationsRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppIndexRoute: typeof AppIndexRoute
   AppChangesChangeIdRoute: typeof AppChangesChangeIdRoute
+  AppContractsContractIdRoute: typeof AppContractsContractIdRoute
+  AppContractsUploadRoute: typeof AppContractsUploadRoute
   AppEmployeesEmployeeIdRoute: typeof AppEmployeesEmployeeIdRoute
+  AppIssuesIssueIdRoute: typeof AppIssuesIssueIdRoute
   AppChangesIndexRoute: typeof AppChangesIndexRoute
   AppContractsIndexRoute: typeof AppContractsIndexRoute
   AppEmployeesIndexRoute: typeof AppEmployeesIndexRoute
-  AppContractsContractIdReviewRoute: typeof AppContractsContractIdReviewRoute
+  AppIssuesIndexRoute: typeof AppIssuesIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppAuditRoute: AppAuditRoute,
+  AppMonitoringRoute: AppMonitoringRoute,
+  AppNotificationsRoute: AppNotificationsRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppIndexRoute: AppIndexRoute,
   AppChangesChangeIdRoute: AppChangesChangeIdRoute,
+  AppContractsContractIdRoute: AppContractsContractIdRoute,
+  AppContractsUploadRoute: AppContractsUploadRoute,
   AppEmployeesEmployeeIdRoute: AppEmployeesEmployeeIdRoute,
+  AppIssuesIssueIdRoute: AppIssuesIssueIdRoute,
   AppChangesIndexRoute: AppChangesIndexRoute,
   AppContractsIndexRoute: AppContractsIndexRoute,
   AppEmployeesIndexRoute: AppEmployeesIndexRoute,
-  AppContractsContractIdReviewRoute: AppContractsContractIdReviewRoute,
+  AppIssuesIndexRoute: AppIssuesIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
+
+interface SignInRouteChildren {
+  SignInLinkRoute: typeof SignInLinkRoute
+}
+
+const SignInRouteChildren: SignInRouteChildren = {
+  SignInLinkRoute: SignInLinkRoute,
+}
+
+const SignInRouteWithChildren =
+  SignInRoute._addFileChildren(SignInRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppRoute: AppRouteWithChildren,
   DemoRoute: DemoRoute,
   HowItWorksRoute: HowItWorksRoute,
+  SignInRoute: SignInRouteWithChildren,
+  SignUpRoute: SignUpRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

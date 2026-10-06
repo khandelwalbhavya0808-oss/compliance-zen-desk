@@ -30,3 +30,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local database and scratch verification scripts
+.data/
+.scratch/

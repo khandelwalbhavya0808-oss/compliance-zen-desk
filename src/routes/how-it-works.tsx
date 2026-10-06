@@ -5,13 +5,13 @@ import { SiteLayout } from "@/components/site-chrome";
 export const Route = createFileRoute("/how-it-works")({
   head: () => ({
     meta: [
-      { title: "How Meridian works — from amendment to approved contract" },
+      { title: "How Kindred works — from amendment to approved contract" },
       {
         name: "description",
         content:
           "Five steps: connect your workforce, monitor regulations, detect impact, review changes, approve and maintain a full version history.",
       },
-      { property: "og:title", content: "How Meridian works" },
+      { property: "og:title", content: "How Kindred works" },
       {
         property: "og:description",
         content: "Connect, monitor, detect impact, review and approve employment contract updates.",
@@ -32,19 +32,27 @@ const steps = [
     n: "02",
     title: "Monitor regulations",
     body: "Official employment-law sources for every country you operate in are tracked continuously. Each detected change keeps a citation and effective date.",
-    points: ["Official gazettes and statutes", "Detected and effective dates", "Severity assessment"],
+    points: [
+      "Official gazettes and statutes",
+      "Detected and effective dates",
+      "Severity assessment",
+    ],
   },
   {
     n: "03",
     title: "Detect impact",
     body: "Each change is compared against your live clauses, so you see the exact contracts, employees and entities in scope — not a country-wide warning.",
-    points: ["Clause pattern matching", "Contract and employee counts", "Entity-level breakdown"],
+    points: ["Rule-based applicability", "Contract and employee counts", "Entity-level breakdown"],
   },
   {
     n: "04",
     title: "Review changes",
     body: "A plain-English explanation of what changed and why the current wording may no longer hold, shown next to the clause itself.",
-    points: ["What changed / why it matters", "Existing clause highlighted", "Compliance gap analysis"],
+    points: [
+      "What changed / why it matters",
+      "Existing clause highlighted",
+      "Compliance gap analysis",
+    ],
   },
   {
     n: "05",
@@ -64,8 +72,9 @@ function HowItWorks() {
             From a published amendment to an approved contract, with a record of every decision.
           </h1>
           <p className="mt-5 max-w-2xl text-base leading-relaxed text-muted-foreground">
-            Meridian is a workflow, not an inbox. Each step narrows the question from "something changed in
-            Germany" to "this clause, in these 23 contracts, needs this wording by 1 October".
+            Kindred is a workflow, not an inbox. Each step narrows the question from "something
+            changed in Germany" to "this clause, in these contracts, needs this wording before the
+            effective date".
           </p>
         </div>
       </section>
@@ -78,7 +87,9 @@ function HowItWorks() {
                 <span className="font-mono text-sm font-semibold text-terracotta">{s.n}</span>
                 <div>
                   <h2 className="font-display text-2xl text-ink">{s.title}</h2>
-                  <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground">{s.body}</p>
+                  <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground">
+                    {s.body}
+                  </p>
                 </div>
                 <ul className="space-y-2 self-center border-l border-border pl-6 lg:pl-6">
                   {s.points.map((p) => (
@@ -100,8 +111,7 @@ function HowItWorks() {
           </h2>
           <div className="flex flex-wrap gap-3">
             <Link
-              to="/app/changes/$changeId"
-              params={{ changeId: "de-working-time-2026" }}
+              to="/app/changes"
               className="inline-flex items-center gap-2 rounded-md bg-terracotta px-5 py-2.5 text-sm font-medium text-terracotta-foreground transition-colors hover:bg-terracotta/90"
             >
               Open a change analysis <ArrowRight className="h-4 w-4" />

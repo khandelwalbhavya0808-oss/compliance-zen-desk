@@ -78,15 +78,17 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Meridian — Employment law compliance" },
+      { title: "Kindred — Employment law compliance" },
       {
         name: "description",
-        content: "Monitor employment law changes, identify affected contracts, and prepare compliant updates.",
+        content:
+          "Monitor employment law changes, identify affected contracts, and prepare compliant updates.",
       },
-      { property: "og:title", content: "Meridian — Employment law compliance" },
+      { property: "og:title", content: "Kindred — Employment law compliance" },
       {
         property: "og:description",
-        content: "Monitor employment law changes, identify affected contracts, and prepare compliant updates.",
+        content:
+          "Monitor employment law changes, identify affected contracts, and prepare compliant updates.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

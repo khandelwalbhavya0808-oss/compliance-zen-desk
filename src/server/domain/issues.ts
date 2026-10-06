@@ -1,0 +1,342 @@
+/**
+ * Compliance issues — one regulation meeting one contract.
+ *
+ * An issue is the unit of work in the review queue. It carries the clause it
+ * concerns, the explanation of the gap, the drafts produced for it and the
+ * decisions taken on it, which together are the evidence trail behind any
+ * version change.
+ */
+import { getDb } from "../db/driver";
+import { notFound } from "../core/errors";
+import { countryName } from "../compliance/registry";
+import {
+  AI_DISCLAIMER,
+  type ClauseCategory,
+  type IssueStatus,
+  type Severity,
+} from "@/shared/types";
+
+export interface IssueSummary {
+  id: string;
+  status: IssueStatus;
+  severity: Severity;
+  clauseCategory: ClauseCategory;
+  clauseHeading: string;
+  affectedClause: string;
+  explanation: string;
+  openedAt: string;
+  contractId: string;
+  contractTitle: string;
+  contractVersionLabel: string | null;
+  employeeId: string;
+  employeeName: string;
+  jobTitle: string;
+  entityName: string;
+  countryCode: string;
+  countryName: string;
+  changeId: string;
+  changeTitle: string;
+  changeTopic: string;
+  effectiveDate: string;
+  hasDraft: boolean;
+  draftConfidence: number | null;
+}
+
+interface IssueRow {
+  id: string;
+  organization_id: string;
+  status: string;
+  severity: string;
+  clause_category: string;
+  clause_heading: string | null;
+  affected_clause: string;
+  explanation: string;
+  opened_at: string;
+  contract_id: string;
+  contract_title: string;
+  version_label: string | null;
+  employee_id: string;
+  employee_name: string;
+  job_title: string;
+  entity_name: string | null;
+  country_code: string;
+  change_id: string;
+  change_title: string;
+  change_topic: string;
+  effective_date: string;
+  draft_confidence: number | null;
+}
+
+const ISSUE_COLUMNS = `
+  i.id, i.organization_id, i.status, i.severity, i.clause_category, i.affected_clause, i.explanation,
+  i.opened_at, i.contract_id, i.employee_id,
+  s.heading AS clause_heading,
+  c.title AS contract_title, c.country_code,
+  v.label AS version_label,
+  e.name AS employee_name, e.job_title,
+  ent.name AS entity_name,
+  rc.id AS change_id, rc.title AS change_title, rc.topic AS change_topic, rc.effective_date,
+  (SELECT d.confidence FROM ai_drafts d
+    WHERE d.compliance_issue_id = i.id AND d.superseded_at IS NULL
+    ORDER BY d.created_at DESC LIMIT 1) AS draft_confidence`;
+
+/** Only the detail view needs the clause body and the regulation's full text. */
+const ISSUE_DETAIL_COLUMNS = `${ISSUE_COLUMNS},
+  s.body AS section_body,
+  rc.description AS change_description,
+  rc.source_reference AS change_source,
+  rc.requirements,
+  rc.publication_date`;
+
+const ISSUE_FROM = `
+  FROM compliance_issues i
+  JOIN contracts c ON c.id = i.contract_id
+  JOIN employees e ON e.id = i.employee_id
+  LEFT JOIN employment_entities ent ON ent.id = c.entity_id
+  LEFT JOIN contract_sections s ON s.id = i.section_id
+  LEFT JOIN contract_versions v ON v.id = i.contract_version_id
+  JOIN regulatory_changes rc ON rc.id = i.regulatory_change_id`;
+
+function toSummary(row: IssueRow): IssueSummary {
+  return {
+    id: row.id,
+    status: row.status as IssueStatus,
+    severity: row.severity as Severity,
+    clauseCategory: row.clause_category as ClauseCategory,
+    clauseHeading: row.clause_heading ?? row.clause_category,
+    affectedClause: row.affected_clause,
+    explanation: row.explanation,
+    openedAt: row.opened_at,
+    contractId: row.contract_id,
+    contractTitle: row.contract_title,
+    contractVersionLabel: row.version_label,
+    employeeId: row.employee_id,
+    employeeName: row.employee_name,
+    jobTitle: row.job_title,
+    entityName: row.entity_name ?? "—",
+    countryCode: row.country_code,
+    countryName: countryName(row.country_code),
+    changeId: row.change_id,
+    changeTitle: row.change_title,
+    changeTopic: row.change_topic,
+    effectiveDate: row.effective_date,
+    hasDraft: row.draft_confidence !== null,
+    draftConfidence: row.draft_confidence,
+  };
+}
+
+export interface IssueFilters {
+  status?: IssueStatus | undefined;
+  changeId?: string | undefined;
+  contractId?: string | undefined;
+  employeeId?: string | undefined;
+  openOnly?: boolean | undefined;
+}
+
+export function listIssues(organizationId: string, filters: IssueFilters = {}): IssueSummary[] {
+  const where: string[] = ["i.organization_id = ?"];
+  const params: string[] = [organizationId];
+
+  if (filters.status) {
+    where.push("i.status = ?");
+    params.push(filters.status);
+  }
+  if (filters.changeId) {
+    where.push("i.regulatory_change_id = ?");
+    params.push(filters.changeId);
+  }
+  if (filters.contractId) {
+    where.push("i.contract_id = ?");
+    params.push(filters.contractId);
+  }
+  if (filters.employeeId) {
+    where.push("i.employee_id = ?");
+    params.push(filters.employeeId);
+  }
+  if (filters.openOnly) {
+    where.push("i.status NOT IN ('approved', 'rejected', 'dismissed')");
+  }
+
+  return getDb()
+    .all<IssueRow>(
+      `SELECT ${ISSUE_COLUMNS} ${ISSUE_FROM}
+       WHERE ${where.join(" AND ")}
+       ORDER BY rc.effective_date ASC, e.name ASC`,
+      params,
+    )
+    .map(toSummary);
+}
+
+export interface AiDraftView {
+  id: string;
+  summary: string;
+  complianceIssue: string;
+  explanation: string;
+  recommendedChange: string;
+  originalText: string;
+  suggestedText: string;
+  assumptions: string[];
+  provider: string;
+  model: string;
+  confidence: number;
+  reviewRequired: boolean;
+  status: string;
+  promptVersion: string;
+  createdAt: string;
+  supersededAt: string | null;
+  createdByName: string | null;
+  disclaimer: string;
+}
+
+interface DraftRow {
+  id: string;
+  summary: string;
+  compliance_issue: string;
+  explanation: string;
+  recommended_change: string;
+  original_text: string;
+  suggested_text: string;
+  assumptions: string;
+  provider: string;
+  model: string;
+  confidence: number;
+  review_required: number;
+  status: string;
+  prompt_version: string;
+  created_at: string;
+  superseded_at: string | null;
+  created_by_name: string | null;
+}
+
+function toDraft(row: DraftRow): AiDraftView {
+  let assumptions: string[] = [];
+  try {
+    const parsed = JSON.parse(row.assumptions) as unknown;
+    if (Array.isArray(parsed))
+      assumptions = parsed.filter((a): a is string => typeof a === "string");
+  } catch {
+    assumptions = [];
+  }
+  return {
+    id: row.id,
+    summary: row.summary,
+    complianceIssue: row.compliance_issue,
+    explanation: row.explanation,
+    recommendedChange: row.recommended_change,
+    originalText: row.original_text,
+    suggestedText: row.suggested_text,
+    assumptions,
+    provider: row.provider,
+    model: row.model,
+    confidence: row.confidence,
+    reviewRequired: row.review_required === 1,
+    status: row.status,
+    promptVersion: row.prompt_version,
+    createdAt: row.created_at,
+    supersededAt: row.superseded_at,
+    createdByName: row.created_by_name,
+    disclaimer: AI_DISCLAIMER,
+  };
+}
+
+export interface ReviewView {
+  id: string;
+  decision: string;
+  comment: string | null;
+  reviewerName: string;
+  reviewerRole: string;
+  createdAt: string;
+  resultingVersionLabel: string | null;
+}
+
+export interface IssueDetail extends IssueSummary {
+  clauseBody: string;
+  changeDescription: string;
+  changeSourceReference: string;
+  changeRequirements: string[];
+  publicationDate: string;
+  currentDraft: AiDraftView | null;
+  previousDrafts: AiDraftView[];
+  reviews: ReviewView[];
+}
+
+export function getIssueDetail(organizationId: string, issueId: string): IssueDetail {
+  const db = getDb();
+  const row = db.get<
+    IssueRow & {
+      section_body: string | null;
+      change_description: string;
+      change_source: string;
+      requirements: string;
+      publication_date: string;
+    }
+  >(
+    `SELECT ${ISSUE_DETAIL_COLUMNS} ${ISSUE_FROM}
+     WHERE i.id = ? AND i.organization_id = ?`,
+    [issueId, organizationId],
+  );
+  if (!row) throw notFound("Compliance issue");
+
+  const drafts = db
+    .all<DraftRow>(
+      `SELECT d.*, u.name AS created_by_name
+       FROM ai_drafts d
+       LEFT JOIN users u ON u.id = d.created_by
+       WHERE d.compliance_issue_id = ? AND d.organization_id = ?
+       ORDER BY d.created_at DESC`,
+      [issueId, organizationId],
+    )
+    .map(toDraft);
+
+  const reviews = db
+    .all<{
+      id: string;
+      decision: string;
+      comment: string | null;
+      created_at: string;
+      reviewer_name: string;
+      reviewer_role: string;
+      version_label: string | null;
+    }>(
+      `SELECT r.id, r.decision, r.comment, r.created_at, u.name AS reviewer_name, u.role AS reviewer_role,
+              v.label AS version_label
+       FROM reviews r
+       JOIN users u ON u.id = r.reviewer_id
+       LEFT JOIN contract_versions v ON v.id = r.resulting_version_id
+       WHERE r.issue_id = ? AND r.organization_id = ?
+       ORDER BY r.created_at DESC`,
+      [issueId, organizationId],
+    )
+    .map((review) => ({
+      id: review.id,
+      decision: review.decision,
+      comment: review.comment,
+      reviewerName: review.reviewer_name,
+      reviewerRole: review.reviewer_role,
+      createdAt: review.created_at,
+      resultingVersionLabel: review.version_label,
+    }));
+
+  let requirements: string[] = [];
+  try {
+    const parsed = JSON.parse(row.requirements) as unknown;
+    if (Array.isArray(parsed))
+      requirements = parsed.filter((r): r is string => typeof r === "string");
+  } catch {
+    requirements = [];
+  }
+
+  const current = drafts.find((draft) => draft.supersededAt === null) ?? drafts[0] ?? null;
+
+  return {
+    ...toSummary(row),
+    clauseBody: row.section_body ?? row.affected_clause,
+    changeDescription: row.change_description,
+    changeSourceReference: row.change_source,
+    changeRequirements: requirements,
+    publicationDate: row.publication_date,
+    currentDraft: current,
+    previousDrafts: current ? drafts.filter((draft) => draft.id !== current.id) : drafts,
+    reviews,
+  };
+}

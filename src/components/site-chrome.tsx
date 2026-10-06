@@ -12,7 +12,7 @@ export function SiteHeader() {
     <header className="sticky top-0 z-40 border-b border-border bg-background/95 backdrop-blur">
       <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4 sm:px-8">
         <Link to="/" className="font-display text-lg tracking-tight text-ink">
-          Meridian<span className="text-terracotta">.</span>
+          Kindred<span className="text-terracotta">.</span>
         </Link>
         <nav className="hidden items-center gap-8 md:flex">
           {links.map((l) => (
@@ -28,7 +28,7 @@ export function SiteHeader() {
         </nav>
         <div className="flex items-center gap-3">
           <Link
-            to="/app"
+            to="/sign-in"
             className="hidden text-sm text-muted-foreground transition-colors hover:text-foreground sm:inline"
           >
             Sign in
@@ -52,7 +52,7 @@ export function SiteFooter() {
         <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-4">
           <div className="max-w-xs">
             <p className="font-display text-lg text-ink">
-              Meridian<span className="text-terracotta">.</span>
+              Kindred<span className="text-terracotta">.</span>
             </p>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
               Employment compliance for companies that hire across borders.
@@ -63,7 +63,7 @@ export function SiteFooter() {
             items={[
               { to: "/how-it-works", label: "How it works" },
               { to: "/app", label: "Product tour" },
-              { to: "/app/changes", label: "Compliance changes" },
+              { to: "/app/changes", label: "Legal changes" },
               { to: "/app/contracts", label: "Contracts" },
             ]}
           />
@@ -75,11 +75,18 @@ export function SiteFooter() {
               { to: "/app/settings", label: "Settings" },
             ]}
           />
-          <FooterCol title="Company" items={[{ to: "/demo", label: "Book a demo" }]} />
+          <FooterCol
+            title="Company"
+            items={[
+              { to: "/demo", label: "Book a demo" },
+              { to: "/sign-in", label: "Sign in" },
+              { to: "/sign-up", label: "Create an organisation" },
+            ]}
+          />
         </div>
         <p className="mt-12 border-t border-border pt-6 text-xs text-muted-foreground">
-          Meridian is a compliance workflow tool. It does not provide legal advice; every generated draft is
-          prepared for human review.
+          Kindred is a compliance workflow tool. It does not provide legal advice; every generated
+          draft is prepared for human review.
         </p>
       </div>
     </footer>

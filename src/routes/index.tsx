@@ -6,13 +6,13 @@ import { DemoTag } from "@/components/status";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Meridian — Employment compliance without the legal chase" },
+      { title: "Kindred — Employment compliance without the legal chase" },
       {
         name: "description",
         content:
           "Monitor employment law changes, identify affected contracts, and prepare compliant updates for review — from one place.",
       },
-      { property: "og:title", content: "Meridian — Employment compliance without the legal chase" },
+      { property: "og:title", content: "Kindred — Employment compliance without the legal chase" },
       {
         property: "og:description",
         content:
@@ -25,10 +25,10 @@ export const Route = createFileRoute("/")({
 
 const workflow = [
   { label: "Law changed", detail: "Germany · Working time", tone: "terracotta" },
-  { label: "Contracts affected", detail: "23 contracts matched", tone: "ochre" },
+  { label: "Contracts affected", detail: "Matched clause by clause", tone: "ochre" },
   { label: "Analysis", detail: "Clause gap explained", tone: "neutral" },
   { label: "Review", detail: "HR + Legal sign-off", tone: "neutral" },
-  { label: "Approved", detail: "v3.2 published", tone: "sage" },
+  { label: "Approved", detail: "New version published", tone: "sage" },
 ];
 
 const problems = [
@@ -38,7 +38,7 @@ const problems = [
   },
   {
     title: "Nobody owns the tracking",
-    body: "Local counsel watches their own jurisdiction. Nobody keeps one list of what changed across all fourteen.",
+    body: "Local counsel watches their own jurisdiction. Nobody keeps one list of what changed across every country you employ in.",
   },
   {
     title: "Legal repeats itself",
@@ -46,7 +46,7 @@ const problems = [
   },
   {
     title: "HR is flying blind",
-    body: "Without a view of which employees sit behind a risky clause, the honest answer to 'are we compliant?' is 'probably'.",
+    body: "Without a view of which employees sit behind a risky clause, the honest answer to “are we compliant?” is “probably”.",
   },
 ];
 
@@ -90,8 +90,8 @@ function Landing() {
               Employment compliance, without the constant legal chase.
             </h1>
             <p className="mt-5 max-w-xl text-base leading-relaxed text-muted-foreground">
-              Monitor employment law changes, identify affected contracts, and prepare compliant updates from
-              one place.
+              Monitor employment law changes, identify affected contracts, and prepare compliant
+              updates from one place.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-3">
               <Link
@@ -101,14 +101,15 @@ function Landing() {
                 See how it works <ArrowRight className="h-4 w-4" />
               </Link>
               <Link
-                to="/demo"
+                to="/sign-in"
                 className="rounded-md border border-border bg-card px-5 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-accent"
               >
-                Book a demo
+                Open the sample workspace
               </Link>
             </div>
             <p className="mt-8 max-w-md text-sm leading-relaxed text-muted-foreground">
-              Every draft is prepared for a named human reviewer. Meridian never files a change on its own.
+              Every draft is prepared for a named human reviewer. Kindred never files a change on
+              its own.
             </p>
           </div>
 
@@ -122,7 +123,8 @@ function Landing() {
           <div className="max-w-2xl">
             <p className="label-caps">The problem</p>
             <h2 className="mt-3 font-display text-3xl leading-tight text-ink">
-              Hiring in fourteen countries means fourteen sets of rules that change without telling you.
+              Employing people in six countries means six sets of rules that change without telling
+              you.
             </h2>
           </div>
           <div className="mt-10 grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2">
@@ -174,9 +176,18 @@ function Landing() {
           </h2>
           <div className="mt-10 grid gap-8 sm:grid-cols-3">
             {[
-              { q: "What changed?", a: "The amendment in plain language, with the official source and dates." },
-              { q: "What does it affect?", a: "The exact contracts, employees, entities and countries in scope." },
-              { q: "What should I do now?", a: "A drafted replacement clause waiting for accept, edit or reject." },
+              {
+                q: "What changed?",
+                a: "The amendment in plain language, with the official source and dates.",
+              },
+              {
+                q: "What does it affect?",
+                a: "The exact contracts, employees, entities and countries in scope.",
+              },
+              {
+                q: "What should I do now?",
+                a: "A drafted replacement clause waiting for accept, edit or reject.",
+              },
             ].map((item) => (
               <div key={item.q} className="border-t border-primary-foreground/20 pt-5">
                 <h3 className="font-display text-xl text-primary-foreground">{item.q}</h3>
@@ -195,8 +206,8 @@ function Landing() {
               Walk through the product with your own jurisdictions.
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-              Or open the interactive tour first — it runs on sample data so you can click through the whole
-              review workflow.
+              Or open the interactive tour first — it runs on sample data so you can click through
+              the whole review workflow.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -252,14 +263,14 @@ function WorkflowVisual() {
       </div>
       <div className="border-t border-border bg-cream px-5 py-4">
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Germany — Working Time Regulation Update · detected 12 Aug 2026 · effective 1 Oct 2026
+          Each step is a real state in the product, with the published source, the affected
+          contracts and the reviewer who decided attached to it.
         </p>
         <Link
-          to="/app/changes/$changeId"
-          params={{ changeId: "de-working-time-2026" }}
+          to="/app/changes"
           className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium text-terracotta hover:underline"
         >
-          Open this change <ArrowRight className="h-3.5 w-3.5" />
+          Open the change list <ArrowRight className="h-3.5 w-3.5" />
         </Link>
       </div>
     </div>

@@ -1,119 +1,186 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { ArrowRight } from "lucide-react";
-import { PageHeader } from "@/components/app-shell";
-import { CountryTag, DemoTag, ReviewBadge, SeverityBadge } from "@/components/status";
-import { legalChanges } from "@/lib/demo-data";
+import { ArrowRight, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
+
+import { PageHeader, RequirePermission } from "@/components/app-shell";
+import { ActionButton } from "@/components/actions";
+import { AsyncSection, EmptyState, Panel } from "@/components/panels";
+import { ChangeBadge, CountryTag, SeverityBadge } from "@/components/status";
+import { describeDeadline, formatDate } from "@/lib/format";
+import { useChanges, changesQueryOptions, useRunMonitoring } from "@/lib/api";
+import { CHANGE_STATUS_LABELS, type ChangeStatus } from "@/shared/types";
 
 export const Route = createFileRoute("/app/changes/")({
+  loader: ({ context }) =>
+    context.queryClient.ensureQueryData(changesQueryOptions({ relevantOnly: true })),
   head: () => ({
     meta: [
-      { title: "Compliance changes — Meridian" },
+      { title: "Legal changes — Kindred" },
       {
         name: "description",
         content:
           "Detected employment-law changes with effective dates, severity, affected contracts and review status.",
-      },
-      { property: "og:title", content: "Compliance changes — Meridian" },
-      {
-        property: "og:description",
-        content: "Every detected employment-law change, with what it affects and what to do next.",
       },
     ],
   }),
   component: Changes,
 });
 
-const filters = ["All", "Needs review", "In review", "Approved", "Monitoring"] as const;
+const FILTERS: Array<{ key: "all" | ChangeStatus; label: string }> = [
+  { key: "all", label: "All" },
+  { key: "action_required", label: CHANGE_STATUS_LABELS.action_required },
+  { key: "in_review", label: CHANGE_STATUS_LABELS.in_review },
+  { key: "resolved", label: CHANGE_STATUS_LABELS.resolved },
+  { key: "monitoring", label: CHANGE_STATUS_LABELS.monitoring },
+];
 
 function Changes() {
-  const [filter, setFilter] = useState<(typeof filters)[number]>("All");
+  const [status, setStatus] = useState<"all" | ChangeStatus>("all");
+  const [relevantOnly, setRelevantOnly] = useState(true);
 
-  const rows = legalChanges.filter((c) => {
-    if (filter === "All") return true;
-    return (
-      (filter === "Needs review" && c.status === "needs-review") ||
-      (filter === "In review" && c.status === "in-review") ||
-      (filter === "Approved" && c.status === "approved") ||
-      (filter === "Monitoring" && c.status === "monitoring")
-    );
+  const changes = useChanges({
+    ...(status === "all" ? {} : { status }),
+    ...(relevantOnly ? { relevantOnly: true } : {}),
   });
+  const runMonitoring = useRunMonitoring();
+
+  function check() {
+    runMonitoring.mutate(undefined, {
+      onSuccess: (result) =>
+        result.changesFound > 0
+          ? toast.success(
+              `${result.changesFound} new change${result.changesFound === 1 ? "" : "s"} detected`,
+              {
+                description: `${result.issuesCreated} contract${result.issuesCreated === 1 ? "" : "s"} affected.`,
+              },
+            )
+          : toast("No new changes", { description: `${result.sourcesChecked} sources checked.` }),
+      onError: () => toast.error("The monitoring check could not complete"),
+    });
+  }
 
   return (
     <>
       <PageHeader
         eyebrow="Regulatory monitoring"
-        title="Compliance changes"
-        description="Employment-law changes detected across the countries you employ in. Open a change to see what it affects and the drafted wording."
-        actions={<DemoTag />}
+        title="Legal changes"
+        description="Employment-law changes detected across the countries you employ in. Open one to see what it affects and the drafted wording."
+        actions={
+          <RequirePermission permission="regulatory:run_monitor">
+            <ActionButton
+              variant="secondary"
+              loading={runMonitoring.isPending}
+              onClick={check}
+              icon={<RefreshCw className="h-4 w-4" />}
+            >
+              Check sources now
+            </ActionButton>
+          </RequirePermission>
+        }
       />
 
       <div className="px-5 py-8 sm:px-8">
-        <div className="flex flex-wrap gap-2">
-          {filters.map((f) => (
+        <div className="flex flex-wrap items-center gap-2">
+          {FILTERS.map((filter) => (
             <button
-              key={f}
-              onClick={() => setFilter(f)}
+              key={filter.key}
+              onClick={() => setStatus(filter.key)}
               className={
                 "rounded-md border px-3 py-1.5 text-sm transition-colors " +
-                (filter === f
+                (status === filter.key
                   ? "border-espresso bg-espresso text-primary-foreground"
                   : "border-border bg-card text-muted-foreground hover:bg-accent")
               }
             >
-              {f}
+              {filter.label}
             </button>
           ))}
+          <label className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={relevantOnly}
+              onChange={(event) => setRelevantOnly(event.target.checked)}
+              className="h-4 w-4 rounded border-border accent-terracotta"
+            />
+            Only countries I employ in
+          </label>
         </div>
 
-        <div className="mt-6 overflow-hidden rounded-lg border border-border bg-card">
-          <div className="hidden grid-cols-[1.7fr_0.8fr_0.8fr_0.8fr_0.9fr] gap-4 border-b border-border bg-secondary/60 px-5 py-2.5 lg:grid">
-            {["Change", "Detected", "Effective", "Affected", "Status"].map((h) => (
-              <span key={h} className="label-caps">
-                {h}
+        <Panel className="mt-6">
+          <div className="hidden grid-cols-[1.7fr_0.8fr_0.9fr_0.8fr_0.9fr] gap-4 border-b border-border bg-secondary/60 px-5 py-2.5 lg:grid">
+            {["Change", "Detected", "Effective", "Affects", "Status"].map((heading) => (
+              <span key={heading} className="label-caps">
+                {heading}
               </span>
             ))}
           </div>
-          <ul className="divide-y divide-border">
-            {rows.map((c) => (
-              <li key={c.id}>
-                <Link
-                  to="/app/changes/$changeId"
-                  params={{ changeId: c.id }}
-                  className="group grid gap-3 px-5 py-4 transition-colors hover:bg-secondary/50 lg:grid-cols-[1.7fr_0.8fr_0.8fr_0.8fr_0.9fr] lg:items-center lg:gap-4"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <CountryTag flag={c.flag} country={c.country} />
-                      <SeverityBadge severity={c.severity} />
-                    </div>
-                    <p className="mt-1.5 font-display text-base text-ink">{c.topic}</p>
-                    <p className="mt-1 max-w-lg text-sm leading-relaxed text-muted-foreground">{c.summary}</p>
-                  </div>
-                  <span className="text-sm text-muted-foreground">
-                    <span className="lg:hidden label-caps mr-2">Detected</span>
-                    {c.detected}
-                  </span>
-                  <span className="text-sm text-foreground">
-                    <span className="lg:hidden label-caps mr-2">Effective</span>
-                    {c.effective}
-                  </span>
-                  <span className="text-sm text-muted-foreground">
-                    {c.affectedContracts} contracts
-                    <br className="hidden lg:block" /> {c.affectedEmployees} employees
-                  </span>
-                  <span className="flex items-center justify-between gap-3">
-                    <ReviewBadge status={c.status} />
-                    <ArrowRight className="hidden h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 lg:block" />
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-          {rows.length === 0 && (
-            <p className="px-5 py-10 text-center text-sm text-muted-foreground">No changes in this state.</p>
-          )}
-        </div>
+
+          <AsyncSection
+            query={changes}
+            isEmpty={(data) => data.length === 0}
+            empty={
+              <EmptyState
+                title="No changes in this state"
+                description="Changes appear here as soon as a monitored source publishes them."
+              />
+            }
+          >
+            {(rows) => (
+              <ul className="divide-y divide-border">
+                {rows.map((change) => (
+                  <li key={change.id}>
+                    <Link
+                      to="/app/changes/$changeId"
+                      params={{ changeId: change.id }}
+                      className="group grid gap-3 px-5 py-4 transition-colors hover:bg-secondary/50 lg:grid-cols-[1.7fr_0.8fr_0.9fr_0.8fr_0.9fr] lg:items-center lg:gap-4"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <CountryTag code={change.countryCode} name={change.countryName} />
+                          <SeverityBadge severity={change.severity} />
+                        </div>
+                        <p className="mt-1.5 font-display text-base text-ink">{change.topic}</p>
+                        <p className="mt-1 max-w-lg text-sm leading-relaxed text-muted-foreground">
+                          {change.description}
+                        </p>
+                      </div>
+                      <span className="text-sm text-muted-foreground">
+                        <span className="label-caps mr-2 lg:hidden">Detected</span>
+                        {formatDate(change.detectedAt)}
+                      </span>
+                      <span className="text-sm text-foreground">
+                        <span className="label-caps mr-2 lg:hidden">Effective</span>
+                        {formatDate(change.effectiveDate)}
+                        <span className="block text-xs text-muted-foreground">
+                          {describeDeadline(change.effectiveDate)}
+                        </span>
+                      </span>
+                      <span className="text-sm text-muted-foreground">
+                        {change.contractImpact === "process_only" ? (
+                          "No contract change"
+                        ) : (
+                          <>
+                            {change.affectedContracts} contract
+                            {change.affectedContracts === 1 ? "" : "s"}
+                            <span className="block text-xs">
+                              {change.affectedEmployees} employee
+                              {change.affectedEmployees === 1 ? "" : "s"}
+                            </span>
+                          </>
+                        )}
+                      </span>
+                      <span className="flex items-center justify-between gap-3">
+                        <ChangeBadge status={change.status} />
+                        <ArrowRight className="hidden h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 lg:block" />
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </AsyncSection>
+        </Panel>
       </div>
     </>
   );

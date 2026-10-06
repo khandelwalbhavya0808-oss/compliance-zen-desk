@@ -1,22 +1,29 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowRight } from "lucide-react";
-import { PageHeader } from "@/components/app-shell";
-import { ContractBadge, CountryTag, DemoTag, ReviewBadge, SeverityBadge } from "@/components/status";
-import { contracts, legalChanges, monitoredCountries, overview } from "@/lib/demo-data";
+import { ArrowRight, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
+
+import { PageHeader, RequirePermission } from "@/components/app-shell";
+import { ActionButton } from "@/components/actions";
+import { AsyncSection, EmptyState, Panel, StatTile } from "@/components/panels";
+import {
+  ChangeBadge,
+  CountryTag,
+  IssueBadge,
+  MonitoringTag,
+  SeverityBadge,
+} from "@/components/status";
+import { describeDeadline, formatDate, relativeTime } from "@/lib/format";
+import { useOverview, overviewQueryOptions, useRunMonitoring } from "@/lib/api";
 
 export const Route = createFileRoute("/app/")({
+  loader: ({ context }) => context.queryClient.ensureQueryData(overviewQueryOptions()),
   head: () => ({
     meta: [
-      { title: "Compliance overview — Meridian" },
+      { title: "Compliance overview — Kindred" },
       {
         name: "description",
         content:
           "Compliance status across every country you employ in: changes requiring review, affected contracts and pending approvals.",
-      },
-      { property: "og:title", content: "Compliance overview — Meridian" },
-      {
-        property: "og:description",
-        content: "Compliance status, changes requiring review and affected contracts in one view.",
       },
     ],
   }),
@@ -24,167 +31,267 @@ export const Route = createFileRoute("/app/")({
 });
 
 function Overview() {
-  const needsAttention = legalChanges.filter((c) => c.status !== "approved" && c.status !== "monitoring");
+  const overview = useOverview();
+  const runMonitoring = useRunMonitoring();
+
+  function check() {
+    runMonitoring.mutate(undefined, {
+      onSuccess: (result) => {
+        if (result.changesFound === 0) {
+          toast("No new changes", {
+            description: `${result.sourcesChecked} sources checked, nothing new published.`,
+          });
+          return;
+        }
+        toast.success(
+          `${result.changesFound} new change${result.changesFound === 1 ? "" : "s"} detected`,
+          {
+            description:
+              result.issuesCreated > 0
+                ? `${result.issuesCreated} contract${result.issuesCreated === 1 ? "" : "s"} need a decision.`
+                : "No contracts are affected.",
+          },
+        );
+      },
+      onError: () => toast.error("The monitoring check could not complete"),
+    });
+  }
 
   return (
     <>
       <PageHeader
-        eyebrow="Monday, 6 September 2026"
+        eyebrow={new Date().toLocaleDateString("en-GB", {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        })}
         title="Compliance overview"
-        description="Three regulatory changes need a decision this week. Everything else is monitored and up to date."
-        actions={<DemoTag />}
+        description="What changed, what it affects, and what needs a decision."
+        actions={
+          <RequirePermission permission="regulatory:run_monitor">
+            <ActionButton
+              variant="secondary"
+              loading={runMonitoring.isPending}
+              onClick={check}
+              icon={<RefreshCw className="h-4 w-4" />}
+            >
+              Run monitoring check
+            </ActionButton>
+          </RequirePermission>
+        }
       />
 
       <div className="space-y-8 px-5 py-8 sm:px-8">
-        <section className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
-          <Stat value={`${overview.compliantPercent}%`} label="Compliant" tone="sage" sub="248 of 254 active contracts" />
-          <Stat value={String(overview.changesRequiringReview)} label="Changes requiring review" tone="terracotta" sub="Earliest deadline 1 Oct 2026" />
-          <Stat value={String(overview.contractsAffected)} label="Contracts affected" tone="ochre" sub="Across 4 entities" />
-          <Stat value={String(overview.countriesMonitored)} label="Countries monitored" sub={`${overview.employeesCovered} employees covered`} />
-        </section>
+        <AsyncSection query={overview} empty={null} loadingLabel="Loading your compliance position">
+          {(data) => (
+            <div className="space-y-8">
+              <section className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
+                <StatTile
+                  label="Contracts compliant"
+                  value={`${data.compliantPercent}%`}
+                  tone={data.compliantPercent === 100 ? "sage" : undefined}
+                  sub={`${data.compliantContracts} of ${data.activeContracts} active contracts`}
+                />
+                <StatTile
+                  label="Changes needing review"
+                  value={String(data.changesRequiringReview)}
+                  tone={data.changesRequiringReview > 0 ? "terracotta" : "sage"}
+                  sub={
+                    data.nextEffectiveDate
+                      ? `Earliest deadline ${formatDate(data.nextEffectiveDate)}`
+                      : "No deadlines pending"
+                  }
+                />
+                <StatTile
+                  label="Contracts affected"
+                  value={String(data.contractsAffected)}
+                  tone={data.contractsAffected > 0 ? "ochre" : undefined}
+                  sub={`${data.openIssues} open compliance issue${data.openIssues === 1 ? "" : "s"}`}
+                />
+                <StatTile
+                  label="Countries monitored"
+                  value={`${data.countriesMonitored} of ${data.countriesWithEmployees}`}
+                  sub={`${data.employeesCovered} employees covered`}
+                />
+              </section>
 
-        <section className="grid gap-6 lg:grid-cols-[1.6fr_1fr]">
-          <Panel
-            title="Needs your decision"
-            action={
-              <Link to="/app/changes" className="text-sm font-medium text-terracotta hover:underline">
-                All changes
-              </Link>
-            }
-          >
-            <ul className="divide-y divide-border">
-              {needsAttention.map((c) => (
-                <li key={c.id}>
-                  <Link
-                    to="/app/changes/$changeId"
-                    params={{ changeId: c.id }}
-                    className="group flex flex-wrap items-start gap-4 px-5 py-4 transition-colors hover:bg-secondary/60"
+              <section className="grid gap-6 lg:grid-cols-[1.6fr_1fr]">
+                <Panel
+                  title="Needs your decision"
+                  action={
+                    <Link
+                      to="/app/changes"
+                      className="text-sm font-medium text-terracotta hover:underline"
+                    >
+                      All changes
+                    </Link>
+                  }
+                >
+                  {data.attention.length === 0 ? (
+                    <EmptyState
+                      title="Nothing is waiting on you"
+                      description="Every detected change has either been resolved or does not affect a contract you hold."
+                    />
+                  ) : (
+                    <ul className="divide-y divide-border">
+                      {data.attention.map((change) => (
+                        <li key={change.id}>
+                          <Link
+                            to="/app/changes/$changeId"
+                            params={{ changeId: change.id }}
+                            className="group flex flex-wrap items-start gap-4 px-5 py-4 transition-colors hover:bg-secondary/60"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-3">
+                                <CountryTag code={change.countryCode} name={change.countryName} />
+                                <SeverityBadge severity={change.severity} />
+                              </div>
+                              <p className="mt-2 font-display text-base text-ink">{change.topic}</p>
+                              <p className="mt-1 max-w-xl text-sm leading-relaxed text-muted-foreground">
+                                {change.description}
+                              </p>
+                              <p className="mt-2 text-xs text-muted-foreground">
+                                Effective {formatDate(change.effectiveDate)} (
+                                {describeDeadline(change.effectiveDate)}) ·{" "}
+                                {change.affectedContracts} contract
+                                {change.affectedContracts === 1 ? "" : "s"} ·{" "}
+                                {change.affectedEmployees} employee
+                                {change.affectedEmployees === 1 ? "" : "s"}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <ChangeBadge status={change.status} />
+                              <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+                            </div>
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </Panel>
+
+                <div className="space-y-6">
+                  <Panel
+                    title="Review queue"
+                    action={
+                      <Link
+                        to="/app/issues"
+                        className="text-sm font-medium text-terracotta hover:underline"
+                      >
+                        Open queue
+                      </Link>
+                    }
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <CountryTag flag={c.flag} country={c.country} />
-                        <SeverityBadge severity={c.severity} />
-                      </div>
-                      <p className="mt-2 font-display text-base text-ink">{c.topic}</p>
-                      <p className="mt-1 max-w-xl text-sm leading-relaxed text-muted-foreground">{c.summary}</p>
-                      <p className="mt-2 text-xs text-muted-foreground">
-                        Effective {c.effective} · {c.affectedContracts} contracts · {c.affectedEmployees} employees
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <ReviewBadge status={c.status} />
-                      <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-                    </div>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </Panel>
+                    {data.reviewQueue.length === 0 ? (
+                      <EmptyState
+                        title="The queue is clear"
+                        description="No contracts have an open issue."
+                      />
+                    ) : (
+                      <ul className="divide-y divide-border">
+                        {data.reviewQueue.map((issue) => (
+                          <li key={issue.id}>
+                            <Link
+                              to="/app/issues/$issueId"
+                              params={{ issueId: issue.id }}
+                              className="flex items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-secondary/50"
+                            >
+                              <span className="min-w-0">
+                                <span className="block truncate text-sm font-medium text-ink">
+                                  {issue.employeeName}
+                                </span>
+                                <span className="block truncate text-xs text-muted-foreground">
+                                  {issue.countryName} · {issue.clauseHeading}
+                                </span>
+                              </span>
+                              <IssueBadge status={issue.status} />
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </Panel>
 
-          <div className="space-y-6">
-            <Panel title="Pending reviews">
-              <ul className="divide-y divide-border">
-                {contracts
-                  .filter((c) => c.pendingIssues > 0)
-                  .map((c) => (
-                    <li key={c.id} className="flex items-center justify-between gap-3 px-5 py-3.5">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-ink">{c.employee}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {c.country} · {c.version} · {c.id}
+                  <Panel title="Monitoring">
+                    <dl className="divide-y divide-border">
+                      <Metric
+                        label="Last source check"
+                        value={relativeTime(data.lastMonitoringRunAt)}
+                      />
+                      <Metric label="Open compliance issues" value={String(data.openIssues)} />
+                      <Metric label="Awaiting approval" value={String(data.pendingApprovals)} />
+                      <Metric
+                        label="Next effective date"
+                        value={data.nextEffectiveDate ? formatDate(data.nextEffectiveDate) : "—"}
+                      />
+                    </dl>
+                    <div className="rule-top px-5 py-3">
+                      <Link
+                        to="/app/monitoring"
+                        className="text-sm font-medium text-terracotta hover:underline"
+                      >
+                        Sources and check history
+                      </Link>
+                    </div>
+                  </Panel>
+                </div>
+              </section>
+
+              <Panel
+                title="Where you employ people"
+                description="Countries with an active rule pack are checked on every monitoring run."
+              >
+                {data.coverage.length === 0 ? (
+                  <EmptyState
+                    title="No employees yet"
+                    description="Add employees and upload their contracts to start monitoring."
+                    action={
+                      <Link
+                        to="/app/employees"
+                        className="rounded-md bg-espresso px-4 py-2 text-sm font-medium text-primary-foreground"
+                      >
+                        Add employees
+                      </Link>
+                    }
+                  />
+                ) : (
+                  <div className="grid gap-px bg-border sm:grid-cols-2 lg:grid-cols-3">
+                    {data.coverage.map((country) => (
+                      <div key={country.code} className="bg-card px-5 py-4">
+                        <div className="flex items-center justify-between gap-3">
+                          <CountryTag code={country.code} name={country.name} />
+                          {country.openIssues > 0 && (
+                            <span className="text-xs font-semibold text-terracotta">
+                              {country.openIssues} open
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-2 text-xs text-muted-foreground">
+                          {country.employees} employee{country.employees === 1 ? "" : "s"} ·{" "}
+                          {country.contracts} contract{country.contracts === 1 ? "" : "s"}
                         </p>
+                        <div className="mt-1.5">
+                          <MonitoringTag monitored={country.monitored} />
+                        </div>
                       </div>
-                      <ContractBadge status={c.status} />
-                    </li>
-                  ))}
-              </ul>
-              <div className="rule-top px-5 py-3">
-                <Link to="/app/contracts" className="text-sm font-medium text-terracotta hover:underline">
-                  Open contracts
-                </Link>
-              </div>
-            </Panel>
-
-            <Panel title="Coverage">
-              <dl className="divide-y divide-border">
-                {[
-                  ["Employees covered", overview.employeesCovered],
-                  ["Contracts tracked", overview.contractsTracked],
-                  ["Open compliance issues", overview.openIssues],
-                  ["Pending reviews", overview.pendingReviews],
-                ].map(([k, v]) => (
-                  <div key={String(k)} className="flex items-center justify-between px-5 py-3">
-                    <dt className="text-sm text-muted-foreground">{k}</dt>
-                    <dd className="font-mono text-sm font-semibold text-ink">{v}</dd>
+                    ))}
                   </div>
-                ))}
-              </dl>
-            </Panel>
-          </div>
-        </section>
-
-        <Panel title="Countries monitored">
-          <div className="grid gap-px bg-border sm:grid-cols-2 lg:grid-cols-4">
-            {monitoredCountries.map((c) => (
-              <div key={c.country} className="flex items-center justify-between bg-card px-5 py-3.5">
-                <CountryTag flag={c.flag} country={c.country} />
-                <span className="text-xs text-muted-foreground">
-                  {c.employees} staff
-                  {c.changes > 0 && <span className="ml-2 font-semibold text-terracotta">{c.changes} change</span>}
-                </span>
-              </div>
-            ))}
-          </div>
-        </Panel>
+                )}
+              </Panel>
+            </div>
+          )}
+        </AsyncSection>
       </div>
     </>
   );
 }
 
-function Stat({
-  value,
-  label,
-  sub,
-  tone,
-}: {
-  value: string;
-  label: string;
-  sub?: string;
-  tone?: "sage" | "terracotta" | "ochre";
-}) {
-  const color =
-    tone === "sage"
-      ? "text-sage"
-      : tone === "terracotta"
-        ? "text-terracotta"
-        : tone === "ochre"
-          ? "text-ochre"
-          : "text-ink";
+function Metric({ label, value }: { label: string; value: string }) {
   return (
-    <div className="bg-card px-6 py-6">
-      <p className="label-caps">{label}</p>
-      <p className={`mt-2 font-display text-4xl ${color}`}>{value}</p>
-      {sub && <p className="mt-1.5 text-xs text-muted-foreground">{sub}</p>}
+    <div className="flex items-center justify-between px-5 py-3">
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd className="font-mono text-sm font-semibold text-ink">{value}</dd>
     </div>
-  );
-}
-
-export function Panel({
-  title,
-  action,
-  children,
-}: {
-  title: string;
-  action?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="overflow-hidden rounded-lg border border-border bg-card">
-      <div className="flex items-center justify-between border-b border-border bg-secondary/60 px-5 py-3">
-        <h2 className="font-display text-sm font-semibold tracking-wide text-ink">{title}</h2>
-        {action}
-      </div>
-      {children}
-    </section>
   );
 }
