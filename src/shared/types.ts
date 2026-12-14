@@ -39,13 +39,21 @@ export const SEVERITY_LABELS: Record<Severity, string> = {
 export type ContractLifecycle = "draft" | "active" | "archived";
 
 /** Derived from open compliance issues — what the interface shows as status. */
-export type ComplianceStatus = "compliant" | "action_needed" | "in_review" | "draft";
+export type ComplianceStatus =
+  "compliant" | "action_needed" | "in_review" | "draft" | "not_assessed" | "archived";
 
+/**
+ * "compliant" means no open issue against the verified rules that apply — not a
+ * certificate of compliance — so the label says exactly that. A contract no
+ * verified rule has been run against is "not assessed", never compliant.
+ */
 export const COMPLIANCE_STATUS_LABELS: Record<ComplianceStatus, string> = {
-  compliant: "Compliant",
+  compliant: "No open issues",
   action_needed: "Action needed",
   in_review: "In review",
   draft: "Draft",
+  not_assessed: "Not assessed",
+  archived: "Archived (left)",
 };
 
 /**

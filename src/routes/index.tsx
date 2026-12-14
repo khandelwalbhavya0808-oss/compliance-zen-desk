@@ -93,18 +93,18 @@ function Landing() {
               Monitor employment law changes, identify affected contracts, and prepare compliant
               updates from one place.
             </p>
-            <div className="mt-8 flex flex-wrap items-center gap-3">
-              <Link
-                to="/how-it-works"
-                className="inline-flex items-center gap-2 rounded-md bg-terracotta px-5 py-2.5 text-sm font-medium text-terracotta-foreground transition-colors hover:bg-terracotta/90"
-              >
-                See how it works <ArrowRight className="h-4 w-4" />
-              </Link>
+            <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3">
               <Link
                 to="/sign-in"
-                className="rounded-md border border-border bg-card px-5 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+                className="inline-flex items-center gap-2 rounded-md bg-terracotta px-5 py-2.5 text-sm font-medium text-terracotta-foreground transition-colors hover:bg-terracotta/90"
               >
-                Open the sample workspace
+                Open the sample workspace <ArrowRight className="h-4 w-4" />
+              </Link>
+              <Link
+                to="/how-it-works"
+                className="text-sm font-medium text-muted-foreground transition-colors hover:text-terracotta"
+              >
+                See how it works
               </Link>
             </div>
             <p className="mt-8 max-w-md text-sm leading-relaxed text-muted-foreground">
@@ -203,25 +203,26 @@ function Landing() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-6 px-5 py-16 sm:px-8">
           <div className="max-w-xl">
             <h2 className="font-display text-3xl leading-tight text-ink">
-              Walk through the product with your own jurisdictions.
+              Click through the whole review workflow yourself.
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-              Or open the interactive tour first — it runs on sample data so you can click through
-              the whole review workflow.
+              The sample workspace runs on illustrative contracts across Europe, India, the United
+              States and the United Kingdom. Prefer to see it with your own countries? Book a
+              walkthrough instead.
             </p>
           </div>
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
             <Link
-              to="/demo"
-              className="rounded-md bg-terracotta px-5 py-2.5 text-sm font-medium text-terracotta-foreground transition-colors hover:bg-terracotta/90"
+              to="/sign-in"
+              className="inline-flex items-center gap-2 rounded-md bg-terracotta px-5 py-2.5 text-sm font-medium text-terracotta-foreground transition-colors hover:bg-terracotta/90"
             >
-              Book a demo
+              Open the sample workspace <ArrowRight className="h-4 w-4" />
             </Link>
             <Link
-              to="/app"
-              className="rounded-md border border-border bg-card px-5 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+              to="/demo"
+              className="text-sm font-medium text-muted-foreground transition-colors hover:text-terracotta"
             >
-              Open product tour
+              Book a demo
             </Link>
           </div>
         </div>
@@ -266,12 +267,6 @@ function WorkflowVisual() {
           Each step is a real state in the product, with the published source, the affected
           contracts and the reviewer who decided attached to it.
         </p>
-        <Link
-          to="/app/changes"
-          className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium text-terracotta hover:underline"
-        >
-          Open the change list <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
       </div>
     </div>
   );

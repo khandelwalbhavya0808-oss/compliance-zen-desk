@@ -20,7 +20,8 @@ import {
   IssueBadge,
   MonitoringTag,
 } from "@/components/status";
-import { formatDate, formatDateTime, humanize } from "@/lib/format";
+import { formatDate, humanize } from "@/lib/format";
+import { DateTime } from "@/components/time";
 import {
   useAddContractVersion,
   useContract,
@@ -152,7 +153,7 @@ function ContractDetail() {
                               </span>
                             )}
                             <span className="text-xs text-muted-foreground">
-                              {formatDateTime(entry.createdAt)}
+                              <DateTime value={entry.createdAt} />
                             </span>
                           </div>
                           <p className="mt-1 text-sm text-foreground">{entry.note ?? "—"}</p>
@@ -249,7 +250,7 @@ function ContractDetail() {
                           className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5 py-3 text-sm"
                         >
                           <span className="font-mono text-xs text-muted-foreground">
-                            {formatDateTime(entry.timestamp)}
+                            <DateTime value={entry.timestamp} />
                           </span>
                           <span className="text-foreground">{entry.action}</span>
                           <span className="text-xs text-muted-foreground">
@@ -275,10 +276,16 @@ function ContractDetail() {
                       <CountryTag
                         code={data.contract.countryCode}
                         name={data.contract.countryName}
+                        subdivision={data.contract.subdivisionName}
                       />
                       <div className="mt-1.5">
                         <MonitoringTag monitored={data.contract.monitored} />
                       </div>
+                      {data.contract.assessmentGap && (
+                        <div className="mt-3">
+                          <InlineNote>Not assessed. {data.contract.assessmentGap}</InlineNote>
+                        </div>
+                      )}
                     </div>
                     <dl className="space-y-3">
                       <DefinitionRow

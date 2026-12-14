@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/app-shell";
 import { ActionButton } from "@/components/actions";
 import { AsyncSection, EmptyState, Panel } from "@/components/panels";
-import { formatDateTime, relativeTime } from "@/lib/format";
+import { RelativeTime } from "@/components/time";
 import { useMarkNotificationRead, useNotifications, notificationsQueryOptions } from "@/lib/api";
 import { NOTIFICATION_TYPE_LABELS, type NotificationType } from "@/shared/types";
 import { cn } from "@/lib/utils";
@@ -104,11 +104,8 @@ function Notifications() {
                           {NOTIFICATION_TYPE_LABELS[notification.type as NotificationType] ??
                             notification.type}
                         </span>
-                        <span
-                          className="text-xs text-muted-foreground"
-                          title={formatDateTime(notification.createdAt)}
-                        >
-                          {relativeTime(notification.createdAt)}
+                        <span className="text-xs text-muted-foreground">
+                          <RelativeTime value={notification.createdAt} />
                         </span>
                         {!notification.readAt && (
                           <span className="h-1.5 w-1.5 rounded-full bg-terracotta" />

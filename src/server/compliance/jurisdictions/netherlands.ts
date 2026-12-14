@@ -11,6 +11,7 @@ import {
   type JurisdictionPack,
   type RegulationRule,
 } from "../rules";
+import { netherlandsOfficialSources } from "./european-registries";
 
 const MAX_MONTHS_SHORT_TERM = 1;
 
@@ -62,12 +63,16 @@ export const netherlandsPack: JurisdictionPack = {
   rulePackVersion: "nl-2026.08",
   rules: [probationLimit],
   sources: [
+    ...netherlandsOfficialSources,
     {
       key: "nl-staatsblad",
       sourceName: "Staatsblad van het Koninkrijk der Nederlanden",
       sourceUrl: "https://zoek.officielebekendmakingen.nl/staatsblad",
       sourceType: "official_gazette",
       connector: "static_feed",
+      language: "nl",
+      accessNotes:
+        "Bundled sample feed for the demonstration workflow. Its entries are illustrative and were not retrieved from this site; the official sources for this country are registered separately.",
       entries: [
         {
           externalId: "stb-2026-bw7-652",

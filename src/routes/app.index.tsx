@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowRight, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -12,7 +13,9 @@ import {
   MonitoringTag,
   SeverityBadge,
 } from "@/components/status";
-import { describeDeadline, formatDate, relativeTime } from "@/lib/format";
+import { formatDate } from "@/lib/format";
+import { Effect, RelativeTime } from "@/components/time";
+import { useNow } from "@/hooks/use-now";
 import { useOverview, overviewQueryOptions, useRunMonitoring } from "@/lib/api";
 
 export const Route = createFileRoute("/app/")({
@@ -31,15 +34,25 @@ export const Route = createFileRoute("/app/")({
 });
 
 function Overview() {
+  const now = useNow();
   const overview = useOverview();
   const runMonitoring = useRunMonitoring();
 
   function check() {
     runMonitoring.mutate(undefined, {
       onSuccess: (result) => {
+        if (result.sourcesFailed > 0) {
+          toast.warning(
+            `${result.sourcesFailed} source${result.sourcesFailed === 1 ? "" : "s"} could not be checked`,
+            {
+              description:
+                "A failed check is not treated as “no change”. See Monitoring for the error.",
+            },
+          );
+        }
         if (result.changesFound === 0) {
           toast("No new changes", {
-            description: `${result.sourcesChecked} sources checked, nothing new published.`,
+            description: `${result.sourcesChecked} sources read, nothing new published. ${result.sourcesManual} sources are reviewed manually.`,
           });
           return;
         }
@@ -60,12 +73,18 @@ function Overview() {
   return (
     <>
       <PageHeader
-        eyebrow={new Date().toLocaleDateString("en-GB", {
-          weekday: "long",
-          day: "numeric",
-          month: "long",
-          year: "numeric",
-        })}
+        eyebrow={
+          // Today's date depends on when and where the page renders, so it
+          // waits for the browser; "Today" keeps the first paint stable.
+          now === null
+            ? "Today"
+            : new Date(now).toLocaleDateString("en-GB", {
+                weekday: "long",
+                day: "numeric",
+                month: "long",
+                year: "numeric",
+              })
+        }
         title="Compliance overview"
         description="What changed, what it affects, and what needs a decision."
         actions={
@@ -87,11 +106,29 @@ function Overview() {
           {(data) => (
             <div className="space-y-8">
               <section className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
+                {/* Leads with the count and what's left to do, not a bare percentage —
+                    a first-time HR user should read a to-do list, not a grade. */}
+                {/* Unassessed contracts are reported separately, never counted as a pass. */}
                 <StatTile
-                  label="Contracts compliant"
-                  value={`${data.compliantPercent}%`}
-                  tone={data.compliantPercent === 100 ? "sage" : undefined}
-                  sub={`${data.compliantContracts} of ${data.activeContracts} active contracts`}
+                  label="No open issues"
+                  value={`${data.compliantContracts} of ${data.activeContracts}`}
+                  tone={
+                    data.contractsAffected === 0 && data.notAssessedContracts === 0
+                      ? "sage"
+                      : undefined
+                  }
+                  sub={
+                    [
+                      data.contractsAffected > 0
+                        ? `${data.contractsAffected} need${data.contractsAffected === 1 ? "s" : ""} a decision`
+                        : null,
+                      data.notAssessedContracts > 0
+                        ? `${data.notAssessedContracts} not assessed`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || "Nothing outstanding"
+                  }
                 />
                 <StatTile
                   label="Changes needing review"
@@ -152,9 +189,7 @@ function Overview() {
                                 {change.description}
                               </p>
                               <p className="mt-2 text-xs text-muted-foreground">
-                                Effective {formatDate(change.effectiveDate)} (
-                                {describeDeadline(change.effectiveDate)}) ·{" "}
-                                {change.affectedContracts} contract
+                                <Effect change={change} /> · {change.affectedContracts} contract
                                 {change.affectedContracts === 1 ? "" : "s"} ·{" "}
                                 {change.affectedEmployees} employee
                                 {change.affectedEmployees === 1 ? "" : "s"}
@@ -217,7 +252,7 @@ function Overview() {
                     <dl className="divide-y divide-border">
                       <Metric
                         label="Last source check"
-                        value={relativeTime(data.lastMonitoringRunAt)}
+                        value={<RelativeTime value={data.lastMonitoringRunAt} />}
                       />
                       <Metric label="Open compliance issues" value={String(data.openIssues)} />
                       <Metric label="Awaiting approval" value={String(data.pendingApprovals)} />
@@ -271,6 +306,13 @@ function Overview() {
                           {country.employees} employee{country.employees === 1 ? "" : "s"} ·{" "}
                           {country.contracts} contract{country.contracts === 1 ? "" : "s"}
                         </p>
+                        {country.subdivisions.length > 0 && (
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {country.subdivisions
+                              .map((subdivision) => `${subdivision.name} ${subdivision.employees}`)
+                              .join(" · ")}
+                          </p>
+                        )}
                         <div className="mt-1.5">
                           <MonitoringTag monitored={country.monitored} />
                         </div>
@@ -287,7 +329,7 @@ function Overview() {
   );
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
+function Metric({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="flex items-center justify-between px-5 py-3">
       <dt className="text-sm text-muted-foreground">{label}</dt>

@@ -7,7 +7,7 @@
  */
 import { AppError } from "../core/errors";
 import { env } from "../core/env";
-import { buildUserPrompt, SYSTEM_PROMPT } from "./prompts";
+import { buildUserPrompt, evidenceFor, SYSTEM_PROMPT } from "./prompts";
 import { validateAnalysis } from "./schema";
 import type { AiProvider, AnalysisInput, AnalysisResult } from "./provider";
 
@@ -86,8 +86,10 @@ export function createAnthropicProvider(): AiProvider {
         .map((block) => block.text ?? "")
         .join("");
 
+      // A model answer is always held to the supplied evidence.
       const output = validateAnalysis(extractJson(`{${text}`), {
         originalClause: input.clause.body,
+        evidence: evidenceFor(input),
       });
 
       return {

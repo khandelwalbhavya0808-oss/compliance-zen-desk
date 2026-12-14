@@ -6,8 +6,15 @@ import { toast } from "sonner";
 import { PageHeader, RequirePermission } from "@/components/app-shell";
 import { ActionButton } from "@/components/actions";
 import { AsyncSection, EmptyState, Panel } from "@/components/panels";
-import { ChangeBadge, CountryTag, SeverityBadge } from "@/components/status";
-import { describeDeadline, formatDate } from "@/lib/format";
+import {
+  ChangeBadge,
+  ChangeKindTag,
+  CountryTag,
+  SeverityBadge,
+  VerificationBadge,
+} from "@/components/status";
+import { formatDate } from "@/lib/format";
+import { Deadline } from "@/components/time";
 import { useChanges, changesQueryOptions, useRunMonitoring } from "@/lib/api";
 import { CHANGE_STATUS_LABELS, type ChangeStatus } from "@/shared/types";
 
@@ -137,8 +144,14 @@ function Changes() {
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-3">
-                          <CountryTag code={change.countryCode} name={change.countryName} />
+                          <CountryTag
+                            code={change.countryCode}
+                            name={change.countryName}
+                            subdivision={change.subdivisionScope ? change.scopeLabel : null}
+                          />
                           <SeverityBadge severity={change.severity} />
+                          <ChangeKindTag kind={change.changeKind} />
+                          <VerificationBadge status={change.verificationStatus} />
                         </div>
                         <p className="mt-1.5 font-display text-base text-ink">{change.topic}</p>
                         <p className="mt-1 max-w-lg text-sm leading-relaxed text-muted-foreground">
@@ -151,13 +164,21 @@ function Changes() {
                       </span>
                       <span className="text-sm text-foreground">
                         <span className="label-caps mr-2 lg:hidden">Effective</span>
-                        {formatDate(change.effectiveDate)}
-                        <span className="block text-xs text-muted-foreground">
-                          {describeDeadline(change.effectiveDate)}
-                        </span>
+                        {change.changeKind === "baseline"
+                          ? "In force"
+                          : change.effectiveDate
+                            ? formatDate(change.effectiveDate)
+                            : "Not stated"}
+                        {change.changeKind !== "baseline" && change.effectiveDate && (
+                          <span className="block text-xs text-muted-foreground">
+                            <Deadline value={change.effectiveDate} />
+                          </span>
+                        )}
                       </span>
                       <span className="text-sm text-muted-foreground">
-                        {change.contractImpact === "process_only" ? (
+                        {change.verificationStatus === "retrieved" ? (
+                          "Not assessed"
+                        ) : change.contractImpact === "process_only" ? (
                           "No contract change"
                         ) : (
                           <>

@@ -364,4 +364,136 @@ export const MIGRATIONS: Migration[] = [
       `CREATE INDEX demo_requests_created_idx ON demo_requests(created_at)`,
     ],
   },
+  {
+    // India, United States and United Kingdom. Additive only: new nullable or
+    // defaulted columns and new tables. Existing rows keep their meaning — the
+    // original demonstration feed entries default to "illustrative", which is
+    // what they are.
+    id: "0003_multi_jurisdiction",
+    statements: [
+      // Where in a federal or devolved country someone works (ISO 3166-2).
+      `ALTER TABLE employees ADD COLUMN subdivision_code TEXT`,
+      // Stable key for records created by an idempotent seed or an HRIS import.
+      `ALTER TABLE employees ADD COLUMN external_ref TEXT`,
+      `CREATE UNIQUE INDEX employees_external_ref ON employees(organization_id, external_ref)
+         WHERE external_ref IS NOT NULL`,
+
+      `ALTER TABLE regulatory_sources ADD COLUMN source_key TEXT`,
+      `ALTER TABLE regulatory_sources ADD COLUMN jurisdiction_level TEXT`,
+      `ALTER TABLE regulatory_sources ADD COLUMN subdivision_code TEXT`,
+      `ALTER TABLE regulatory_sources ADD COLUMN authority_type TEXT`,
+      `ALTER TABLE regulatory_sources ADD COLUMN legal_categories TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE regulatory_sources ADD COLUMN retrieval_method TEXT`,
+      `ALTER TABLE regulatory_sources ADD COLUMN monitoring_status TEXT`,
+      `ALTER TABLE regulatory_sources ADD COLUMN access_notes TEXT`,
+      `ALTER TABLE regulatory_sources ADD COLUMN last_success_at TEXT`,
+      `ALTER TABLE regulatory_sources ADD COLUMN last_change_at TEXT`,
+      `ALTER TABLE regulatory_sources ADD COLUMN last_verified_at TEXT`,
+      `ALTER TABLE regulatory_sources ADD COLUMN verification_status TEXT`,
+      `ALTER TABLE regulatory_sources ADD COLUMN last_error TEXT`,
+      `ALTER TABLE regulatory_sources ADD COLUMN config TEXT NOT NULL DEFAULT '{}'`,
+
+      `ALTER TABLE regulatory_changes ADD COLUMN change_kind TEXT NOT NULL DEFAULT 'update'`,
+      `ALTER TABLE regulatory_changes ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'illustrative'`,
+      `ALTER TABLE regulatory_changes ADD COLUMN jurisdiction_level TEXT`,
+      // JSON array of ISO 3166-2 codes; NULL means the whole country.
+      `ALTER TABLE regulatory_changes ADD COLUMN subdivision_scope TEXT`,
+      `ALTER TABLE regulatory_changes ADD COLUMN provision TEXT`,
+      `ALTER TABLE regulatory_changes ADD COLUMN source_url TEXT`,
+      `ALTER TABLE regulatory_changes ADD COLUMN effective_date_known INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE regulatory_changes ADD COLUMN verified_at TEXT`,
+
+      `ALTER TABLE compliance_issues ADD COLUMN finding_type TEXT NOT NULL DEFAULT 'discrepancy'`,
+      `ALTER TABLE compliance_issues ADD COLUMN missing_information TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE compliance_issues ADD COLUMN jurisdiction_code TEXT`,
+      `ALTER TABLE compliance_issues ADD COLUMN legal_citation TEXT`,
+
+      `ALTER TABLE ai_drafts ADD COLUMN legal_citation TEXT`,
+
+      `ALTER TABLE monitoring_runs ADD COLUMN sources_failed INTEGER NOT NULL DEFAULT 0`,
+
+      // One row per source per run, so a failed or manual-only check is
+      // recorded as exactly that rather than disappearing into a run total.
+      `CREATE TABLE source_checks (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES monitoring_runs(id) ON DELETE CASCADE,
+        source_id TEXT NOT NULL REFERENCES regulatory_sources(id) ON DELETE CASCADE,
+        checked_at TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        entries_found INTEGER NOT NULL DEFAULT 0,
+        changes_recorded INTEGER NOT NULL DEFAULT 0,
+        error TEXT
+      )`,
+      `CREATE INDEX source_checks_source_idx ON source_checks(source_id, checked_at)`,
+
+      // Snapshot of each document an API source exposes (a GOV.UK guide's
+      // public_updated_at, an eCFR title's latest amendment date), so a later
+      // check can tell "changed" from "unchanged" from evidence, not assumption.
+      `CREATE TABLE source_documents (
+        id TEXT PRIMARY KEY,
+        source_id TEXT NOT NULL REFERENCES regulatory_sources(id) ON DELETE CASCADE,
+        document_key TEXT NOT NULL,
+        title TEXT NOT NULL,
+        url TEXT NOT NULL,
+        version_marker TEXT NOT NULL,
+        first_seen_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        last_changed_at TEXT
+      )`,
+      `CREATE UNIQUE INDEX source_documents_key ON source_documents(source_id, document_key)`,
+    ],
+  },
+  {
+    // European source registry expansion. Additive only.
+    id: "0004_source_registry",
+    statements: [
+      // The EU is a jurisdiction that publishes law, not a country anyone is
+      // employed in; the flag keeps it out of the employee country list.
+      `ALTER TABLE countries ADD COLUMN is_supranational INTEGER NOT NULL DEFAULT 0`,
+
+      `ALTER TABLE regulatory_sources ADD COLUMN language TEXT`,
+      // Intended interval between automated checks. Informational until a
+      // scheduler runs checks; manual sources leave it NULL.
+      `ALTER TABLE regulatory_sources ADD COLUMN check_interval_hours INTEGER`,
+      // One record per registry key: re-running the bootstrap can never
+      // duplicate a source, and a source can be renamed without losing its id.
+      `CREATE UNIQUE INDEX regulatory_sources_key ON regulatory_sources(source_key)
+         WHERE source_key IS NOT NULL`,
+
+      `ALTER TABLE regulatory_changes ADD COLUMN instrument_type TEXT`,
+      // CELEX number, BOE-A identifier, BWBR identifier, ELI, FR citation …
+      `ALTER TABLE regulatory_changes ADD COLUMN official_identifier TEXT`,
+      // A rule the record concerns, established from the record itself. Unlike
+      // rule_key it never triggers an assessment: retrieved material informs a
+      // reviewer, it does not open issues.
+      `ALTER TABLE regulatory_changes ADD COLUMN related_rule_key TEXT`,
+
+      `ALTER TABLE source_documents ADD COLUMN instrument_type TEXT`,
+      `ALTER TABLE source_documents ADD COLUMN related_rule_key TEXT`,
+      // Document metadata as published (dates, official status line, version),
+      // kept so a finding can be traced to exactly what the source said.
+      `ALTER TABLE source_documents ADD COLUMN metadata TEXT NOT NULL DEFAULT '{}'`,
+    ],
+  },
+  {
+    // Leavers. Additive: an employee who leaves keeps their record and history.
+    id: "0005_employee_leaving",
+    statements: [
+      // The date employment ended, as entered by the user.
+      `ALTER TABLE employees ADD COLUMN left_on TEXT`,
+      // When the leave was recorded. Issues closed by it carry the same
+      // timestamp, so a reinstatement reopens exactly those and no others.
+      `ALTER TABLE employees ADD COLUMN left_recorded_at TEXT`,
+    ],
+  },
+  {
+    // Scheduled monitoring. Additive only.
+    id: "0006_scheduled_monitoring",
+    statements: [
+      // The organisation a scheduled run was made for. NULL for runs started
+      // by a user and for the shared run over EU-level sources.
+      `ALTER TABLE monitoring_runs ADD COLUMN organization_id TEXT REFERENCES organizations(id) ON DELETE CASCADE`,
+      `CREATE INDEX monitoring_runs_org_idx ON monitoring_runs(organization_id, started_at)`,
+    ],
+  },
 ];

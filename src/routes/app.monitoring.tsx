@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { ExternalLink, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -6,7 +7,16 @@ import { PageHeader, RequirePermission } from "@/components/app-shell";
 import { ActionButton } from "@/components/actions";
 import { AsyncSection, DefinitionRow, EmptyState, Panel, PanelBody } from "@/components/panels";
 import { CountryTag, InlineNote } from "@/components/status";
-import { formatDateTime, humanize, relativeTime } from "@/lib/format";
+import { formatDate, humanize } from "@/lib/format";
+import { DateTime, RelativeTime } from "@/components/time";
+import {
+  AUTHORITY_TYPE_LABELS,
+  JURISDICTION_LEVEL_LABELS,
+  RETRIEVAL_METHOD_LABELS,
+  SOURCE_VERIFICATION_LABELS,
+  subdivisionName,
+} from "@/shared/jurisdictions";
+import { CLAUSE_CATEGORY_LABELS, type ClauseCategory } from "@/shared/types";
 import { monitoringQueryOptions, useMonitoringStatus, useRunMonitoring } from "@/lib/api";
 
 export const Route = createFileRoute("/app/monitoring")({
@@ -25,11 +35,53 @@ export const Route = createFileRoute("/app/monitoring")({
 });
 
 const SOURCE_TYPE_LABELS: Record<string, string> = {
-  official_gazette: "Official gazette",
-  regulator: "Regulator",
+  ...AUTHORITY_TYPE_LABELS,
   case_law: "Case law",
-  curated: "Curated feed",
 };
+
+const MONITORING_LABELS: Record<string, string> = {
+  automated: "Automated check",
+  manual: "Manual review",
+  sample_feed: "Sample feed",
+};
+
+function label<T extends string>(labels: Record<T, string>, value: string | null): string {
+  if (!value) return "—";
+  return (labels as Record<string, string>)[value] ?? humanize(value);
+}
+
+/** The honest one-line state of a source: read, failed, or reviewed by a person. */
+function SourceState({
+  lastStatus,
+  monitoringStatus,
+  lastCheckedAt,
+}: {
+  lastStatus: string | null;
+  monitoringStatus: string | null;
+  lastCheckedAt: string | null;
+}) {
+  if (lastStatus === "error") {
+    return <span className="font-semibold text-terracotta">Last check failed</span>;
+  }
+  if (monitoringStatus === "manual" || lastStatus === "manual_review") {
+    return <span className="text-muted-foreground">Manual review — not checked automatically</span>;
+  }
+  if (!lastCheckedAt) return <span className="text-muted-foreground">Not checked yet</span>;
+  return (
+    <span className="text-muted-foreground">
+      Checked <RelativeTime value={lastCheckedAt} />
+    </span>
+  );
+}
+
+function SourceFact({ term, value, wide }: { term: string; value: ReactNode; wide?: boolean }) {
+  return (
+    <div className={wide ? "sm:col-span-2 lg:col-span-3" : undefined}>
+      <dt className="inline text-muted-foreground">{term}: </dt>
+      <dd className="inline text-foreground">{value}</dd>
+    </div>
+  );
+}
 
 function Monitoring() {
   const status = useMonitoringStatus();
@@ -48,15 +100,25 @@ function Monitoring() {
               loading={run.isPending}
               onClick={() =>
                 run.mutate(undefined, {
-                  onSuccess: (result) =>
+                  onSuccess: (result) => {
+                    if (result.sourcesFailed > 0) {
+                      toast.warning(
+                        `${result.sourcesFailed} source${result.sourcesFailed === 1 ? "" : "s"} could not be checked`,
+                        {
+                          description:
+                            "Failed checks are recorded below and are not treated as “no change”.",
+                        },
+                      );
+                    }
                     toast.success(
                       result.changesFound > 0
-                        ? `${result.changesFound} new change${result.changesFound === 1 ? "" : "s"} detected`
+                        ? `${result.changesFound} new record${result.changesFound === 1 ? "" : "s"} stored`
                         : "No new publications",
                       {
-                        description: `${result.sourcesChecked} sources checked · ${result.issuesCreated} contract issue${result.issuesCreated === 1 ? "" : "s"} opened.`,
+                        description: `${result.sourcesChecked} read automatically · ${result.sourcesManual} reviewed manually · ${result.issuesCreated} contract issue${result.issuesCreated === 1 ? "" : "s"} opened.`,
                       },
-                    ),
+                    );
+                  },
                   onError: (error) => toast.error(error.message),
                 })
               }
@@ -75,7 +137,7 @@ function Monitoring() {
               <div className="space-y-6">
                 <Panel
                   title="Trusted sources"
-                  description="One connector per source; adding a jurisdiction adds a rule pack and its sources."
+                  description="Official sources only. Sources with an API are checked automatically; the rest are reviewed manually and shown as such."
                 >
                   {data.sources.length === 0 ? (
                     <EmptyState title="No sources registered" />
@@ -85,7 +147,11 @@ function Monitoring() {
                         <li key={source.id} className="px-5 py-4">
                           <div className="flex flex-wrap items-start justify-between gap-3">
                             <div className="min-w-0">
-                              <CountryTag code={source.countryCode} name={source.countryName} />
+                              <CountryTag
+                                code={source.countryCode}
+                                name={source.countryName}
+                                subdivision={source.subdivisionName}
+                              />
                               <p className="mt-1.5 text-sm font-medium text-ink">
                                 {source.sourceName}
                               </p>
@@ -101,26 +167,91 @@ function Monitoring() {
                             </div>
                             <div className="text-right">
                               <p className="text-xs text-muted-foreground">
-                                {SOURCE_TYPE_LABELS[source.sourceType] ??
-                                  humanize(source.sourceType)}
-                              </p>
-                              <p className="mt-1 text-xs text-muted-foreground">
-                                Checked {relativeTime(source.lastCheckedAt)}
+                                {label(
+                                  SOURCE_TYPE_LABELS,
+                                  source.authorityType ?? source.sourceType,
+                                )}
                               </p>
                               <p className="mt-1 text-xs">
-                                {source.lastStatus === "error" ? (
-                                  <span className="font-semibold text-terracotta">
-                                    Last check failed
-                                  </span>
-                                ) : (
-                                  <span className="text-muted-foreground">
-                                    {source.changesTracked} change
-                                    {source.changesTracked === 1 ? "" : "s"} tracked
-                                  </span>
-                                )}
+                                <SourceState
+                                  lastStatus={source.lastStatus}
+                                  monitoringStatus={source.monitoringStatus}
+                                  lastCheckedAt={source.lastCheckedAt}
+                                />
+                              </p>
+                              <p className="mt-1 text-xs text-muted-foreground">
+                                {source.changesTracked} record
+                                {source.changesTracked === 1 ? "" : "s"} stored
                               </p>
                             </div>
                           </div>
+
+                          <dl className="mt-3 grid gap-x-6 gap-y-1.5 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                            <SourceFact
+                              term="Level"
+                              value={label(JURISDICTION_LEVEL_LABELS, source.jurisdictionLevel)}
+                            />
+                            <SourceFact
+                              term="Retrieval"
+                              value={label(RETRIEVAL_METHOD_LABELS, source.retrievalMethod)}
+                            />
+                            <SourceFact
+                              term="Monitoring"
+                              value={label(MONITORING_LABELS, source.monitoringStatus)}
+                            />
+                            <SourceFact
+                              term="Last success"
+                              value={
+                                source.lastSuccessAt ? (
+                                  <DateTime value={source.lastSuccessAt} />
+                                ) : (
+                                  "—"
+                                )
+                              }
+                            />
+                            <SourceFact
+                              term="Last change"
+                              value={
+                                source.lastChangeAt ? <DateTime value={source.lastChangeAt} /> : "—"
+                              }
+                            />
+                            <SourceFact
+                              term="Verified"
+                              value={
+                                source.verificationStatus
+                                  ? `${label(SOURCE_VERIFICATION_LABELS, source.verificationStatus)}${
+                                      source.lastVerifiedAt
+                                        ? ` · ${formatDate(source.lastVerifiedAt)}`
+                                        : ""
+                                    }`
+                                  : "—"
+                              }
+                            />
+                            {source.legalCategories.length > 0 && (
+                              <SourceFact
+                                term="Covers"
+                                value={source.legalCategories
+                                  .map(
+                                    (category) =>
+                                      CLAUSE_CATEGORY_LABELS[category as ClauseCategory] ??
+                                      humanize(category),
+                                  )
+                                  .join(", ")}
+                                wide
+                              />
+                            )}
+                          </dl>
+
+                          {source.lastStatus === "error" && source.lastError && (
+                            <p className="mt-2 rounded-md border border-terracotta/30 bg-terracotta/10 px-3 py-2 font-mono text-[11px] text-terracotta">
+                              {source.lastError}
+                            </p>
+                          )}
+                          {source.accessNotes && (
+                            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                              {source.accessNotes}
+                            </p>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -139,19 +270,25 @@ function Monitoring() {
                         >
                           <div className="min-w-0">
                             <p className="text-sm text-foreground">
-                              {formatDateTime(entry.startedAt)}
+                              <DateTime value={entry.startedAt} />
                             </p>
                             <p className="text-xs text-muted-foreground">
                               Triggered by {entry.triggeredBy ?? "scheduler"}
                             </p>
+                            {entry.sourcesFailed > 0 && (
+                              <p className="mt-0.5 text-xs font-semibold text-terracotta">
+                                {entry.sourcesFailed} source{entry.sourcesFailed === 1 ? "" : "s"}{" "}
+                                failed
+                              </p>
+                            )}
                           </div>
                           <div className="text-right text-xs text-muted-foreground">
                             <p>
                               <span className="font-mono font-semibold text-ink">
                                 {entry.changesFound}
                               </span>{" "}
-                              change
-                              {entry.changesFound === 1 ? "" : "s"} found
+                              record
+                              {entry.changesFound === 1 ? "" : "s"} stored
                             </p>
                             <p>
                               <span className="font-mono font-semibold text-ink">
@@ -184,13 +321,57 @@ function Monitoring() {
                   </PanelBody>
                 </Panel>
 
+                <Panel
+                  title="Coverage by jurisdiction"
+                  description="Only verified rules are run against contracts. Unverified topics are listed so the gap is visible."
+                >
+                  <ul className="divide-y divide-border">
+                    {data.coverage
+                      .filter((pack) => ["IN", "US", "GB"].includes(pack.countryCode))
+                      .map((pack) => (
+                        <li key={pack.countryCode} className="px-5 py-4">
+                          <CountryTag code={pack.countryCode} name={pack.countryName} />
+                          <p className="label-caps mt-3">Active rules</p>
+                          <ul className="mt-1.5 space-y-1">
+                            {pack.activeRules.map((rule) => (
+                              <li
+                                key={rule.key}
+                                className="text-xs leading-relaxed text-foreground"
+                              >
+                                {rule.topic}
+                                <span className="text-muted-foreground">
+                                  {" "}
+                                  ·{" "}
+                                  {rule.jurisdictions
+                                    .map((code) => subdivisionName(code) ?? code)
+                                    .join(", ")}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                          <p className="label-caps mt-3">Not yet verified</p>
+                          <ul className="mt-1.5 space-y-1">
+                            {pack.pendingTopics.map((topic) => (
+                              <li
+                                key={topic.key}
+                                className="text-xs leading-relaxed text-muted-foreground"
+                              >
+                                {topic.topic}
+                              </li>
+                            ))}
+                          </ul>
+                        </li>
+                      ))}
+                  </ul>
+                </Panel>
+
                 <Panel title="How coverage grows">
                   <PanelBody>
                     <InlineNote>
-                      A jurisdiction is added as a rule pack: its trusted sources, the obligations
-                      each regulation creates, the test for which contracts it applies to, and the
-                      wording that satisfies it. Nothing in the monitor, the review workflow or the
-                      interface changes when a country is added.
+                      A jurisdiction is added as a rule pack: its trusted sources, the verified
+                      provisions, the test for which contracts each rule reaches, and the wording
+                      that satisfies it. Rules are scoped to the level they come from, so a state or
+                      nation rule never reaches an employee elsewhere.
                     </InlineNote>
                   </PanelBody>
                 </Panel>

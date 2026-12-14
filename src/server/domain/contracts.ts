@@ -12,6 +12,7 @@ import { newId } from "../core/ids";
 import { conflict, notFound } from "../core/errors";
 import { countryName, isMonitored } from "../compliance/registry";
 import { ingestContractVersion, type IngestResult } from "../documents/pipeline";
+import { requiresSubdivision, subdivisionName } from "@/shared/jurisdictions";
 import type { ComplianceStatus, ContractLifecycle, EmploymentType } from "@/shared/types";
 
 export interface ContractSummary {
@@ -22,7 +23,11 @@ export interface ContractSummary {
   jobTitle: string;
   countryCode: string;
   countryName: string;
+  subdivisionCode: string | null;
+  subdivisionName: string | null;
   monitored: boolean;
+  /** Why the contract is not assessed, when it is not. */
+  assessmentGap: string | null;
   entityName: string;
   contractType: string;
   employmentType: EmploymentType;
@@ -44,6 +49,7 @@ interface ContractRow {
   job_title: string;
   employment_type: string;
   country_code: string;
+  subdivision_code: string | null;
   entity_name: string | null;
   contract_type: string;
   status: string;
@@ -58,7 +64,7 @@ interface ContractRow {
 const SUMMARY_SELECT = `
   SELECT c.id, c.organization_id, c.title, c.employee_id, c.country_code, c.contract_type, c.status,
          c.uploaded_at, c.last_reviewed_at,
-         e.name AS employee_name, e.job_title, e.employment_type,
+         e.name AS employee_name, e.job_title, e.employment_type, e.subdivision_code,
          ent.name AS entity_name,
          v.label AS version_label,
          (SELECT COUNT(*) FROM contract_versions cv WHERE cv.contract_id = c.id) AS version_count,
@@ -71,14 +77,37 @@ const SUMMARY_SELECT = `
   LEFT JOIN employment_entities ent ON ent.id = c.entity_id
   LEFT JOIN contract_versions v ON v.id = c.current_version_id`;
 
+/**
+ * Why no verified rule can be run against a contract, or `null` when one can.
+ * A contract with a gap is "not assessed" — never counted as free of issues.
+ */
+export function assessmentGap(countryCode: string, subdivisionCode: string | null): string | null {
+  if (!isMonitored(countryCode)) return "No rule pack covers this country yet.";
+  if (requiresSubdivision(countryCode) && !subdivisionCode) {
+    return "The employee's state or nation is not recorded, so jurisdiction-specific rules cannot be applied.";
+  }
+  return null;
+}
+
 export function deriveComplianceStatus(row: {
   status: string;
   actionable_issues: number;
   in_flight_issues: number;
+  country_code?: string | undefined;
+  subdivision_code?: string | null | undefined;
 }): ComplianceStatus {
   if (row.status === "draft") return "draft";
+  // An archived contract belongs to someone who has left; it is no longer
+  // assessed and must never read as free of issues.
+  if (row.status === "archived") return "archived";
   if (row.actionable_issues > 0) return "action_needed";
   if (row.in_flight_issues > 0) return "in_review";
+  if (
+    row.country_code !== undefined &&
+    assessmentGap(row.country_code, row.subdivision_code ?? null)
+  ) {
+    return "not_assessed";
+  }
   return "compliant";
 }
 
@@ -91,7 +120,10 @@ function toSummary(row: ContractRow): ContractSummary {
     jobTitle: row.job_title,
     countryCode: row.country_code,
     countryName: countryName(row.country_code),
+    subdivisionCode: row.subdivision_code,
+    subdivisionName: subdivisionName(row.subdivision_code),
     monitored: isMonitored(row.country_code),
+    assessmentGap: assessmentGap(row.country_code, row.subdivision_code),
     entityName: row.entity_name ?? "—",
     contractType: row.contract_type,
     employmentType: row.employment_type as EmploymentType,
@@ -114,7 +146,7 @@ export interface ContractFilters {
   offset?: number | undefined;
 }
 
-export function listContracts(organizationId: string, filters: ContractFilters = {}) {
+export async function listContracts(organizationId: string, filters: ContractFilters = {}) {
   const where: string[] = ["c.organization_id = ?"];
   const params: (string | number)[] = [organizationId];
 
@@ -134,7 +166,7 @@ export function listContracts(organizationId: string, filters: ContractFilters =
     params.push(like, like, like, filters.search);
   }
 
-  const rows = getDb().all<ContractRow>(
+  const rows = await getDb().all<ContractRow>(
     `${SUMMARY_SELECT} WHERE ${where.join(" AND ")} ORDER BY e.name`,
     params,
   );
@@ -150,8 +182,11 @@ export function listContracts(organizationId: string, filters: ContractFilters =
   return { contracts: summaries.slice(offset, offset + limit), total, limit, offset };
 }
 
-export function getContractSummary(organizationId: string, contractId: string): ContractSummary {
-  const row = getDb().get<ContractRow>(
+export async function getContractSummary(
+  organizationId: string,
+  contractId: string,
+): Promise<ContractSummary> {
+  const row = await getDb().get<ContractRow>(
     `${SUMMARY_SELECT} WHERE c.id = ? AND c.organization_id = ?`,
     [contractId, organizationId],
   );
@@ -172,17 +207,17 @@ export interface ContractVersionSummary {
   characters: number;
 }
 
-export function listContractVersions(
+export async function listContractVersions(
   organizationId: string,
   contractId: string,
-): ContractVersionSummary[] {
-  const current = getDb().get<{ current_version_id: string | null }>(
+): Promise<ContractVersionSummary[]> {
+  const current = await getDb().get<{ current_version_id: string | null }>(
     "SELECT current_version_id FROM contracts WHERE id = ? AND organization_id = ?",
     [contractId, organizationId],
   );
   if (!current) throw notFound("Contract");
 
-  const rows = getDb().all<{
+  const rows = await getDb().all<{
     id: string;
     label: string;
     version_number: number;
@@ -226,9 +261,12 @@ export interface ContractSection {
   confidence: number;
 }
 
-export function listSections(organizationId: string, versionId: string): ContractSection[] {
-  return getDb()
-    .all<{
+export async function listSections(
+  organizationId: string,
+  versionId: string,
+): Promise<ContractSection[]> {
+  return (
+    await getDb().all<{
       id: string;
       category: string;
       heading: string;
@@ -241,18 +279,18 @@ export function listSections(organizationId: string, versionId: string): Contrac
        ORDER BY ordinal`,
       [versionId, organizationId],
     )
-    .map((row) => ({
-      id: row.id,
-      category: row.category,
-      heading: row.heading,
-      body: row.body,
-      ordinal: row.ordinal,
-      confidence: row.confidence,
-    }));
+  ).map((row) => ({
+    id: row.id,
+    category: row.category,
+    heading: row.heading,
+    body: row.body,
+    ordinal: row.ordinal,
+    confidence: row.confidence,
+  }));
 }
 
-export function getVersionText(organizationId: string, versionId: string): string {
-  const row = getDb().get<{ extracted_text: string }>(
+export async function getVersionText(organizationId: string, versionId: string): Promise<string> {
+  const row = await getDb().get<{ extracted_text: string }>(
     "SELECT extracted_text FROM contract_versions WHERE id = ? AND organization_id = ?",
     [versionId, organizationId],
   );
@@ -288,7 +326,7 @@ export async function createContractWithVersion(
   input: CreateContractInput,
 ): Promise<CreateContractResult> {
   const db = getDb();
-  const employee = db.get<{
+  const employee = await db.get<{
     id: string;
     organization_id: string;
     country_code: string;
@@ -300,7 +338,7 @@ export async function createContractWithVersion(
   );
   if (!employee) throw notFound("Employee");
 
-  const existing = db.get<{ count: number }>(
+  const existing = await db.get<{ count: number }>(
     "SELECT COUNT(*) AS count FROM contracts WHERE employee_id = ? AND status = 'active'",
     [input.employeeId],
   );
@@ -313,7 +351,7 @@ export async function createContractWithVersion(
   const contractId = newId("con");
   const now = new Date().toISOString();
 
-  db.run(
+  await db.run(
     `INSERT INTO contracts
        (id, organization_id, employee_id, entity_id, title, country_code, contract_type, status,
         governing_law, weekly_hours, term_months, uploaded_at, created_at, updated_at)
@@ -335,15 +373,28 @@ export async function createContractWithVersion(
     ],
   );
 
-  const ingest = await ingestContractVersion({
-    organizationId: input.organizationId,
-    userId: input.userId,
-    contractId,
-    note: input.note,
-    origin: "upload",
-    ...(input.file ? { file: input.file } : {}),
-    ...(input.text ? { text: input.text } : {}),
-  });
+  let ingest: IngestResult;
+  try {
+    ingest = await ingestContractVersion({
+      organizationId: input.organizationId,
+      userId: input.userId,
+      contractId,
+      note: input.note,
+      origin: "upload",
+      ...(input.file ? { file: input.file } : {}),
+      ...(input.text ? { text: input.text } : {}),
+    });
+  } catch (error) {
+    // The file could not be read. Remove the empty draft so the employee can
+    // be offered again for upload; the stored original stays as evidence.
+    await db.run(
+      `DELETE FROM contracts
+       WHERE id = ? AND status = 'draft' AND current_version_id IS NULL
+         AND NOT EXISTS (SELECT 1 FROM contract_versions v WHERE v.contract_id = contracts.id)`,
+      [contractId],
+    );
+    throw error;
+  }
 
   return { contractId, ingest };
 }

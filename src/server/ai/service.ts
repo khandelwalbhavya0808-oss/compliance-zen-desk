@@ -18,7 +18,9 @@ import { AppError, notFound } from "../core/errors";
 import { env } from "../core/env";
 import { notify } from "../notifications/dispatcher";
 import { recordAudit } from "../domain/audit";
-import { countryName } from "../compliance/registry";
+import { countryName, getRule } from "../compliance/registry";
+import { readDaysPerWeek } from "../compliance/rules";
+import { subdivisionName, type FindingType } from "@/shared/jurisdictions";
 import { createAnthropicProvider } from "./anthropic";
 import { createRulePackProvider } from "./heuristic";
 import { PROMPT_VERSION } from "./prompts";
@@ -71,14 +73,42 @@ interface IssueContextRow {
   severity: string;
   rule_key: string | null;
   requirements: string;
+  subdivision_code: string | null;
+  finding_type: string;
+  missing_information: string;
+  explanation: string;
+  legal_citation: string | null;
+  change_kind: string;
+  verification_status: string;
+  jurisdiction_level: string | null;
+  source_url: string | null;
+  verified_at: string | null;
+  effective_date_known: number;
+  extracted_text: string | null;
 }
 
-function loadIssueContext(organizationId: string, issueId: string): IssueContextRow {
-  const row = getDb().get<IssueContextRow>(
+function parseList(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+async function loadIssueContext(organizationId: string, issueId: string): Promise<IssueContextRow> {
+  const row = await getDb().get<IssueContextRow>(
     `SELECT i.id AS issue_id, i.organization_id, i.status, i.affected_clause, i.clause_category,
+            i.finding_type, i.missing_information, i.explanation, i.legal_citation,
+            rc.change_kind, rc.verification_status, rc.jurisdiction_level, rc.source_url, rc.verified_at,
+            rc.effective_date_known, v.extracted_text,
             s.heading AS section_heading, s.body AS section_body,
             c.id AS contract_id, c.contract_type, c.governing_law, c.weekly_hours, c.term_months, c.country_code,
             e.id AS employee_id, e.name AS employee_name, e.job_title, e.employment_type, e.start_date,
+            e.subdivision_code,
             ent.name AS entity_name,
             rc.title AS change_title, rc.topic AS change_topic, rc.description AS change_description,
             rc.source_reference AS change_source, rc.publication_date, rc.effective_date, rc.severity,
@@ -88,6 +118,7 @@ function loadIssueContext(organizationId: string, issueId: string): IssueContext
      JOIN employees e ON e.id = i.employee_id
      LEFT JOIN employment_entities ent ON ent.id = c.entity_id
      LEFT JOIN contract_sections s ON s.id = i.section_id
+     LEFT JOIN contract_versions v ON v.id = i.contract_version_id
      JOIN regulatory_changes rc ON rc.id = i.regulatory_change_id
      WHERE i.id = ? AND i.organization_id = ?`,
     [issueId, organizationId],
@@ -96,19 +127,18 @@ function loadIssueContext(organizationId: string, issueId: string): IssueContext
   return row;
 }
 
-function buildInput(row: IssueContextRow, headcount: number): AnalysisInput {
-  let requirements: string[] = [];
-  try {
-    const parsed = JSON.parse(row.requirements) as unknown;
-    if (Array.isArray(parsed))
-      requirements = parsed.filter((item): item is string => typeof item === "string");
-  } catch {
-    requirements = [];
-  }
+function buildInput(
+  row: IssueContextRow,
+  headcount: { organization: number; country: number },
+): AnalysisInput {
+  const requirements = parseList(row.requirements);
+  const rule = row.rule_key ? getRule(row.rule_key) : undefined;
 
   return {
     countryCode: row.country_code,
     countryName: countryName(row.country_code),
+    subdivisionCode: row.subdivision_code,
+    subdivisionName: subdivisionName(row.subdivision_code),
     governingLaw: row.governing_law,
     ruleKey: row.rule_key,
     flaggedText: row.affected_clause,
@@ -118,10 +148,24 @@ function buildInput(row: IssueContextRow, headcount: number): AnalysisInput {
       description: row.change_description,
       sourceReference: row.change_source,
       publicationDate: row.publication_date,
-      effectiveDate: row.effective_date,
+      effectiveDate: row.effective_date_known === 1 ? row.effective_date : null,
       severity: row.severity as Severity,
       requirements,
     },
+    legalSource: {
+      provision: row.legal_citation,
+      url: row.source_url,
+      verificationStatus: row.verification_status,
+      verifiedAt: row.verified_at,
+      jurisdictionLevel: row.jurisdiction_level,
+      changeKind: row.change_kind,
+    },
+    finding: {
+      type: row.finding_type as FindingType,
+      explanation: row.explanation,
+      missingInformation: parseList(row.missing_information),
+    },
+    applicabilityConditions: rule?.applicabilityConditions ?? [],
     employee: {
       jobTitle: row.job_title,
       entityName: row.entity_name ?? "—",
@@ -130,7 +174,9 @@ function buildInput(row: IssueContextRow, headcount: number): AnalysisInput {
       weeklyHours: row.weekly_hours,
       termMonths: row.term_months,
       startDate: row.start_date,
-      organizationHeadcount: headcount,
+      organizationHeadcount: headcount.organization,
+      countryHeadcount: headcount.country,
+      daysPerWeek: readDaysPerWeek(row.extracted_text ?? ""),
     },
     clause: {
       category: row.clause_category as ClauseCategory,
@@ -163,7 +209,7 @@ export async function generateDraftForIssue(
   actor: AnalysisActor,
 ): Promise<GeneratedDraft> {
   const db = getDb();
-  const row = loadIssueContext(organizationId, issueId);
+  const row = await loadIssueContext(organizationId, issueId);
 
   if (row.status === "approved") {
     throw new AppError(
@@ -172,13 +218,37 @@ export async function generateDraftForIssue(
     );
   }
 
-  const headcountRow = db.get<{ count: number }>(
-    "SELECT COUNT(*) AS count FROM employees WHERE organization_id = ? AND status = 'active'",
-    [organizationId],
-  );
-  const input = buildInput(row, headcountRow?.count ?? 0);
+  // Nothing is drafted on an unresolved question: the missing fact decides
+  // whether any change is needed at all.
+  if (row.finding_type === "needs_information") {
+    const missing = parseList(row.missing_information);
+    throw new AppError(
+      "workflow_state",
+      `More information is needed before a revision can be drafted${
+        missing.length > 0 ? `: ${missing.join(" ")}` : "."
+      }`,
+    );
+  }
 
-  db.run("UPDATE compliance_issues SET status = 'analyzing', updated_at = ? WHERE id = ?", [
+  if (row.verification_status !== "verified" && row.verification_status !== "illustrative") {
+    throw new AppError(
+      "workflow_state",
+      "This legal record has not been verified, so no revision can be drafted from it.",
+    );
+  }
+
+  const headcountRow = await db.get<{ organization: number; country: number }>(
+    `SELECT
+       (SELECT COUNT(*) FROM employees WHERE organization_id = ? AND status = 'active') AS organization,
+       (SELECT COUNT(*) FROM employees WHERE organization_id = ? AND status = 'active' AND country_code = ?) AS country`,
+    [organizationId, organizationId, row.country_code],
+  );
+  const input = buildInput(row, {
+    organization: headcountRow?.organization ?? 0,
+    country: headcountRow?.country ?? 0,
+  });
+
+  await db.run("UPDATE compliance_issues SET status = 'analyzing', updated_at = ? WHERE id = ?", [
     new Date().toISOString(),
     issueId,
   ]);
@@ -199,7 +269,7 @@ export async function generateDraftForIssue(
   }
 
   if (!result) {
-    db.run("UPDATE compliance_issues SET status = 'detected', updated_at = ? WHERE id = ?", [
+    await db.run("UPDATE compliance_issues SET status = 'detected', updated_at = ? WHERE id = ?", [
       new Date().toISOString(),
       issueId,
     ]);
@@ -210,18 +280,18 @@ export async function generateDraftForIssue(
   const draftId = newId("drf");
   const now = new Date().toISOString();
 
-  db.transaction(() => {
-    db.run(
+  await db.transaction(async () => {
+    await db.run(
       "UPDATE ai_drafts SET superseded_at = ? WHERE compliance_issue_id = ? AND superseded_at IS NULL",
       [now, issueId],
     );
 
-    db.run(
+    await db.run(
       `INSERT INTO ai_drafts
          (id, organization_id, compliance_issue_id, summary, compliance_issue, explanation, recommended_change,
           original_text, suggested_text, assumptions, reasoning, provider, model, confidence, review_required,
-          status, prompt_version, latency_ms, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending_review', ?, ?, ?, ?)`,
+          status, prompt_version, latency_ms, created_by, created_at, legal_citation)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending_review', ?, ?, ?, ?, ?)`,
       [
         draftId,
         organizationId,
@@ -241,16 +311,17 @@ export async function generateDraftForIssue(
         result.latencyMs,
         actor.userId,
         now,
+        row.legal_citation,
       ],
     );
 
-    db.run("UPDATE compliance_issues SET status = 'draft_generated', updated_at = ? WHERE id = ?", [
-      now,
-      issueId,
-    ]);
+    await db.run(
+      "UPDATE compliance_issues SET status = 'draft_generated', updated_at = ? WHERE id = ?",
+      [now, issueId],
+    );
   });
 
-  recordAudit({
+  await recordAudit({
     organizationId,
     userId: actor.userId,
     actorLabel: actor.label,

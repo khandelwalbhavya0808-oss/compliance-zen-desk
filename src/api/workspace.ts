@@ -16,14 +16,19 @@ import {
 } from "@/server/domain/organizations";
 import {
   createEmployee,
+  deleteEmployeePermanently,
   getEmployee,
   listEmployees,
   listEntities,
+  markEmployeeLeft,
+  reinstateEmployee,
 } from "@/server/domain/employees";
 import { listIssues } from "@/server/domain/issues";
 import { listContracts } from "@/server/domain/contracts";
 import { auditAs, listAudit } from "@/server/domain/audit";
-import { COUNTRY_DIRECTORY, isMonitored } from "@/server/compliance/registry";
+import { isMonitored } from "@/server/compliance/registry";
+import { getDb } from "@/server/db/driver";
+import { SUBDIVISION_LABELS, subdivisionsFor } from "@/shared/jurisdictions";
 import { ROLES } from "@/shared/types";
 
 export const getOverview = query.handler(async () =>
@@ -32,17 +37,32 @@ export const getOverview = query.handler(async () =>
   ),
 );
 
+/**
+ * Countries come from the `countries` table the registry bootstraps, so filters
+ * and forms offer exactly what the database can store and report on.
+ */
 export const getCountryDirectory = query.handler(async () =>
-  authorized("workspace.countries", "organization:read", () =>
-    COUNTRY_DIRECTORY.map((country) => ({ ...country, monitored: isMonitored(country.code) })),
+  authorized("workspace.countries", "organization:read", async () =>
+    (
+      await getDb().all<{ code: string; name: string; monitoring_enabled: number }>(
+        // The EU publishes law but is not a country of employment.
+        "SELECT code, name, monitoring_enabled FROM countries WHERE is_supranational = 0 ORDER BY name",
+      )
+    ).map((country) => ({
+      code: country.code,
+      name: country.name,
+      monitored: country.monitoring_enabled === 1 && isMonitored(country.code),
+      subdivisionLabel: SUBDIVISION_LABELS[country.code] ?? null,
+      subdivisions: subdivisionsFor(country.code).map(({ code, name }) => ({ code, name })),
+    })),
   ),
 );
 
 export const getOrganizationFn = query.handler(async () =>
-  authorized("organization.get", "organization:read", (context) => ({
-    organization: getOrganization(context.organizationId),
-    entities: listEntities(context.organizationId),
-    coverage: listCoverage(context.organizationId),
+  authorized("organization.get", "organization:read", async (context) => ({
+    organization: await getOrganization(context.organizationId),
+    entities: await listEntities(context.organizationId),
+    coverage: await listCoverage(context.organizationId),
   })),
 );
 
@@ -54,9 +74,9 @@ export const updateOrganizationFn = mutation
     }),
   )
   .handler(async ({ data }) =>
-    authorizedMutation("organization.update", "organization:update", (context) => {
-      updateOrganization(context.organizationId, data);
-      auditAs(context, {
+    authorizedMutation("organization.update", "organization:update", async (context) => {
+      await updateOrganization(context.organizationId, data);
+      await auditAs(context, {
         action: "Updated organisation settings",
         entityType: "organization",
         entityId: context.organizationId,
@@ -80,9 +100,9 @@ export const inviteUserFn = mutation
     }),
   )
   .handler(async ({ data }) =>
-    authorizedMutation("organization.invite", "users:invite", (context) => {
-      const userId = inviteUser({ organizationId: context.organizationId, ...data });
-      auditAs(context, {
+    authorizedMutation("organization.invite", "users:invite", async (context) => {
+      const userId = await inviteUser({ organizationId: context.organizationId, ...data });
+      await auditAs(context, {
         action: "Invited user",
         entityType: "user",
         entityId: userId,
@@ -96,9 +116,9 @@ export const inviteUserFn = mutation
 export const updateUserRoleFn = mutation
   .validator(z.object({ userId: z.string().min(3).max(60), role: z.enum(ROLES) }))
   .handler(async ({ data }) =>
-    authorizedMutation("organization.update_role", "users:update_role", (context) => {
-      updateUserRole(context.organizationId, data.userId, data.role);
-      auditAs(context, {
+    authorizedMutation("organization.update_role", "users:update_role", async (context) => {
+      await updateUserRole(context.organizationId, data.userId, data.role);
+      await auditAs(context, {
         action: "Changed user role",
         entityType: "user",
         entityId: data.userId,
@@ -114,6 +134,8 @@ export const listEmployeesFn = query
     z.object({
       search: z.string().trim().max(120).optional(),
       countryCode: z.string().length(2).optional(),
+      subdivisionCode: z.string().min(4).max(6).optional(),
+      includeLeft: z.boolean().optional(),
     }),
   )
   .handler(async ({ data }) =>
@@ -125,11 +147,13 @@ export const listEmployeesFn = query
 export const getEmployeeFn = query
   .validator(z.object({ employeeId: z.string().min(3).max(60) }))
   .handler(async ({ data }) =>
-    authorized("employees.get", "employees:read", (context) => ({
-      employee: getEmployee(context.organizationId, data.employeeId),
-      contracts: listContracts(context.organizationId, { employeeId: data.employeeId }).contracts,
-      issues: listIssues(context.organizationId, { employeeId: data.employeeId }),
-      history: listAudit(context.organizationId, { entityId: data.employeeId, limit: 20 }).entries,
+    authorized("employees.get", "employees:read", async (context) => ({
+      employee: await getEmployee(context.organizationId, data.employeeId),
+      contracts: (await listContracts(context.organizationId, { employeeId: data.employeeId }))
+        .contracts,
+      issues: await listIssues(context.organizationId, { employeeId: data.employeeId }),
+      history: (await listAudit(context.organizationId, { entityId: data.employeeId, limit: 20 }))
+        .entries,
     })),
   );
 
@@ -139,23 +163,70 @@ export const createEmployeeFn = mutation
       name: z.string().trim().min(2, "Enter the employee's name").max(120),
       jobTitle: z.string().trim().min(2, "Enter a job title").max(120),
       countryCode: z.string().length(2, "Select a country"),
+      subdivisionCode: z.string().min(4).max(6).nullable().optional(),
       entityId: z.string().min(3).max(60).nullable(),
       employmentType: z.enum(["permanent", "fixed_term", "part_time", "contractor"]),
       startDate: z.string().trim().max(40).nullable(),
     }),
   )
   .handler(async ({ data }) =>
-    authorizedMutation("employees.create", "employees:write", (context) => {
-      const employeeId = createEmployee({ organizationId: context.organizationId, ...data });
-      auditAs(context, {
+    authorizedMutation("employees.create", "employees:write", async (context) => {
+      const employeeId = await createEmployee({ organizationId: context.organizationId, ...data });
+      await auditAs(context, {
         action: "Added employee",
         entityType: "employee",
         entityId: employeeId,
-        summary: `${data.name} — ${data.countryCode}`,
-        metadata: { country: data.countryCode, employmentType: data.employmentType },
+        summary: `${data.name} — ${data.subdivisionCode ?? data.countryCode}`,
+        metadata: {
+          country: data.countryCode,
+          subdivision: data.subdivisionCode ?? "",
+          employmentType: data.employmentType,
+        },
       });
       return { employeeId, monitored: isMonitored(data.countryCode) };
     }),
+  );
+
+/** Records that someone has left. Keeps their history; nothing is deleted. */
+export const markEmployeeLeftFn = mutation
+  .validator(
+    z.object({
+      employeeId: z.string().min(3).max(60),
+      leftOn: z
+        .string()
+        .trim()
+        .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter the date employment ended"),
+      reason: z.string().trim().max(500).optional(),
+    }),
+  )
+  .handler(async ({ data }) =>
+    authorizedMutation("employees.mark_left", "employees:write", (context) =>
+      markEmployeeLeft(context, data.employeeId, { leftOn: data.leftOn, reason: data.reason }),
+    ),
+  );
+
+/** Undoes a leave recorded by mistake. */
+export const reinstateEmployeeFn = mutation
+  .validator(z.object({ employeeId: z.string().min(3).max(60) }))
+  .handler(async ({ data }) =>
+    authorizedMutation("employees.reinstate", "employees:write", (context) =>
+      reinstateEmployee(context, data.employeeId),
+    ),
+  );
+
+/** Permanently removes an employee added by mistake. Owners and admins only. */
+export const deleteEmployeeFn = mutation
+  .validator(
+    z.object({
+      employeeId: z.string().min(3).max(60),
+      confirmName: z.string().trim().min(1, "Type the employee's name to confirm").max(120),
+      reason: z.string().trim().max(500).optional(),
+    }),
+  )
+  .handler(async ({ data }) =>
+    authorizedMutation("employees.delete", "employees:delete", (context) =>
+      deleteEmployeePermanently(context, data.employeeId, data.confirmName, data.reason),
+    ),
   );
 
 export const listEntitiesFn = query.handler(async () =>

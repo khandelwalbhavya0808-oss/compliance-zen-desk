@@ -156,7 +156,11 @@ function Contracts() {
                             {contract.jobTitle} · {contract.entityName}
                           </span>
                         </span>
-                        <CountryTag code={contract.countryCode} name={contract.countryName} />
+                        <CountryTag
+                          code={contract.countryCode}
+                          name={contract.countryName}
+                          subdivision={contract.subdivisionName}
+                        />
                         <span className="text-sm text-muted-foreground">
                           {contract.contractType}
                         </span>

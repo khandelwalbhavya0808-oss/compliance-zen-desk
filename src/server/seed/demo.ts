@@ -32,6 +32,7 @@ import {
   irishContract,
   spanishContract,
 } from "./contracts";
+import { seedJurisdictionExpansion } from "./expansion";
 
 export const DEMO_ORGANIZATION_SLUG = "northbeam-group";
 export const DEMO_PASSWORD = "KindredDemo1!";
@@ -317,9 +318,9 @@ function seedContext(
   };
 }
 
-export function demoOrganizationExists(): boolean {
+export async function demoOrganizationExists(): Promise<boolean> {
   return Boolean(
-    getDb().get<{ id: string }>("SELECT id FROM organizations WHERE slug = ?", [
+    await getDb().get<{ id: string }>("SELECT id FROM organizations WHERE slug = ?", [
       DEMO_ORGANIZATION_SLUG,
     ]),
   );
@@ -327,14 +328,22 @@ export function demoOrganizationExists(): boolean {
 
 export async function seedDemoOrganization(): Promise<void> {
   const db = getDb();
-  if (demoOrganizationExists()) return;
+  const existing = await db.get<{ id: string }>("SELECT id FROM organizations WHERE slug = ?", [
+    DEMO_ORGANIZATION_SLUG,
+  ]);
+  if (existing) {
+    // Databases seeded before India/US/UK support get the additions, and only
+    // those: the expansion is idempotent and leaves existing records alone.
+    await seedJurisdictionExpansion(existing.id);
+    return;
+  }
 
-  bootstrapJurisdictions();
+  await bootstrapJurisdictions();
 
   const organizationId = newId("org");
   const now = new Date().toISOString();
 
-  db.run(
+  await db.run(
     `INSERT INTO organizations (id, name, slug, headquarters, plan, is_demo, created_at, updated_at)
      VALUES (?, 'Northbeam Group', ?, 'Amsterdam, Netherlands', 'enterprise', 1, ?, ?)`,
     [organizationId, DEMO_ORGANIZATION_SLUG, now, now],
@@ -345,19 +354,19 @@ export async function seedDemoOrganization(): Promise<void> {
   for (const user of DEMO_USERS) {
     const id = newId("usr");
     userIds.set(user.key, id);
-    db.run(
+    await db.run(
       `INSERT INTO users (id, organization_id, name, email, role, password_hash, status, last_active_at, is_demo, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, 'active', ?, 1, ?, ?)`,
       [id, organizationId, user.name, user.email, user.role, passwordHash, now, now, now],
     );
-    defaultPreferences(organizationId, id);
+    await defaultPreferences(organizationId, id);
   }
 
   const entityIds = new Map<string, string>();
   for (const entity of DEMO_ENTITIES) {
     const id = newId("ent");
     entityIds.set(entity.key, id);
-    db.run(
+    await db.run(
       `INSERT INTO employment_entities (id, organization_id, name, country_code, is_demo, created_at)
        VALUES (?, ?, ?, ?, 1, ?)`,
       [id, organizationId, entity.name, entity.countryCode, now],
@@ -372,7 +381,7 @@ export async function seedDemoOrganization(): Promise<void> {
   for (const person of DEMO_PEOPLE) {
     const id = newId("emp");
     employeeIds.set(person.key, id);
-    db.run(
+    await db.run(
       `INSERT INTO employees
          (id, organization_id, entity_id, name, job_title, country_code, employment_type, status, start_date,
           is_demo, created_at, updated_at)
@@ -422,8 +431,8 @@ export async function seedDemoOrganization(): Promise<void> {
     });
     contractIds.set(person.key, created.contractId);
 
-    db.run("UPDATE contracts SET is_demo = 1 WHERE id = ?", [created.contractId]);
-    recordAudit({
+    await db.run("UPDATE contracts SET is_demo = 1 WHERE id = ?", [created.contractId]);
+    await recordAudit({
       organizationId,
       userId: hrUserId,
       actorLabel: hrUser?.name ?? "HR",
@@ -441,12 +450,20 @@ export async function seedDemoOrganization(): Promise<void> {
   // recent publication is deliberately left undiscovered so the first
   // monitoring check in a demo finds something genuinely new.
   const today = new Date().toISOString().slice(0, 10);
-  await runMonitoringCheck({ triggeredBy: "initial-sync", publishedBefore: today, silent: false });
+  await runMonitoringCheck({
+    triggeredBy: "initial-sync",
+    publishedBefore: today,
+    silent: false,
+    // A seed never calls live sources or claims anything about them.
+    liveConnectors: false,
+  });
 
   await advanceDemoWorkflow(organizationId, {
     legal: legalUser ? { ...legalUser, id: userIds.get("julia") ?? "" } : undefined,
     hr: hrUser ? { ...hrUser, id: hrUserId } : undefined,
   });
+
+  await seedJurisdictionExpansion(organizationId);
 
   logger.info("seed.demo_organization_ready", { organizationId });
 }
@@ -469,7 +486,7 @@ async function advanceDemoWorkflow(organizationId: string, actors: WorkflowActor
   const legalContext = seedContext(organizationId, actors.legal);
   const hrContext = seedContext(organizationId, actors.hr);
 
-  const issues = db.all<{ id: string; employee_name: string; rule_key: string | null }>(
+  const issues = await db.all<{ id: string; employee_name: string; rule_key: string | null }>(
     `SELECT i.id, e.name AS employee_name, rc.rule_key
      FROM compliance_issues i
      JOIN employees e ON e.id = i.employee_id

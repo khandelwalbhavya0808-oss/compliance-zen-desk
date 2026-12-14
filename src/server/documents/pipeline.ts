@@ -21,6 +21,7 @@ import { assessContract } from "../compliance/applicability";
 import { parseSections, type ParsedSection } from "./sections";
 import { acceptManualText, extractText, type ExtractionResult } from "./extract";
 import { storeDocument } from "./storage";
+import { AppError } from "../core/errors";
 import { validateUpload } from "./validate";
 
 export interface IngestInput {
@@ -48,22 +49,22 @@ export interface IngestResult {
   issuesCreated: number;
 }
 
-function nextVersionNumber(contractId: string): number {
-  const row = getDb().get<{ max: number | null }>(
+async function nextVersionNumber(contractId: string): Promise<number> {
+  const row = await getDb().get<{ max: number | null }>(
     "SELECT MAX(version_number) AS max FROM contract_versions WHERE contract_id = ?",
     [contractId],
   );
   return (row?.max ?? 0) + 1;
 }
 
-function persistSections(
+async function persistSections(
   organizationId: string,
   versionId: string,
   sections: ParsedSection[],
-): void {
+): Promise<void> {
   const db = getDb();
   for (const section of sections) {
-    db.run(
+    await db.run(
       `INSERT INTO contract_sections
          (id, contract_version_id, organization_id, category, heading, body, ordinal, char_start, char_end, confidence)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -86,13 +87,26 @@ function persistSections(
 export async function ingestContractVersion(input: IngestInput): Promise<IngestResult> {
   const db = getDb();
 
+  // A new version would set the contract back to active. For someone who has
+  // left, that must go through reinstatement, not happen as a side effect.
+  const contract = await db.get<{ status: string }>(
+    "SELECT status FROM contracts WHERE id = ? AND organization_id = ?",
+    [input.contractId, input.organizationId],
+  );
+  if (contract?.status === "archived") {
+    throw new AppError(
+      "conflict",
+      "This contract is archived because the employee has left. Reinstate them before adding a new version.",
+    );
+  }
+
   // Steps 1–3: nothing is written until the document has been read successfully.
   let extraction: ExtractionResult;
   let documentId: string | null = null;
 
   if (input.file) {
     const validated = validateUpload(input.file.filename, input.file.bytes);
-    const stored = storeDocument(input.organizationId, input.userId, validated);
+    const stored = await storeDocument(input.organizationId, input.userId, validated);
     documentId = stored.id;
     try {
       extraction = await extractText(validated.format, validated.bytes);
@@ -114,12 +128,12 @@ export async function ingestContractVersion(input: IngestInput): Promise<IngestR
 
   // Step 5.
   const versionId = newId("ver");
-  const versionNumber = nextVersionNumber(input.contractId);
+  const versionNumber = await nextVersionNumber(input.contractId);
   const label = `v${versionNumber}.0`;
   const now = new Date().toISOString();
 
-  db.transaction(() => {
-    db.run(
+  await db.transaction(async () => {
+    await db.run(
       `INSERT INTO contract_versions
          (id, contract_id, organization_id, version_number, label, document_id, extracted_text, note, origin,
           source_issue_id, created_by, created_at)
@@ -140,9 +154,9 @@ export async function ingestContractVersion(input: IngestInput): Promise<IngestR
       ],
     );
 
-    persistSections(input.organizationId, versionId, sections);
+    await persistSections(input.organizationId, versionId, sections);
 
-    db.run(
+    await db.run(
       "UPDATE contracts SET current_version_id = ?, status = 'active', updated_at = ? WHERE id = ?",
       [versionId, now, input.contractId],
     );

@@ -109,16 +109,16 @@ function HowItWorks() {
           <h2 className="max-w-lg font-display text-2xl leading-snug text-ink">
             See the workflow running on a real-looking dataset.
           </h2>
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
             <Link
-              to="/app/changes"
+              to="/sign-in"
               className="inline-flex items-center gap-2 rounded-md bg-terracotta px-5 py-2.5 text-sm font-medium text-terracotta-foreground transition-colors hover:bg-terracotta/90"
             >
-              Open a change analysis <ArrowRight className="h-4 w-4" />
+              Open the sample workspace <ArrowRight className="h-4 w-4" />
             </Link>
             <Link
               to="/demo"
-              className="rounded-md border border-border bg-card px-5 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+              className="text-sm font-medium text-muted-foreground transition-colors hover:text-terracotta"
             >
               Book a demo
             </Link>

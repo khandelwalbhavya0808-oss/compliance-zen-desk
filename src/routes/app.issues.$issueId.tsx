@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Check, MessageSquare, Pencil, Sparkles, X, XCircle } from "lucide-react";
+import { Check, ExternalLink, MessageSquare, Pencil, Sparkles, X, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/app-shell";
@@ -10,12 +10,16 @@ import {
   AiDraftNotice,
   ConfidenceMeter,
   CountryTag,
+  FindingBadge,
   InlineNote,
   IssueBadge,
   SeverityBadge,
+  VerificationBadge,
 } from "@/components/status";
-import { diffStats, diffWords } from "@/lib/diff";
-import { describeDeadline, formatDate, formatDateTime } from "@/lib/format";
+import { diffStats, diffWords, type DiffSegment } from "@/lib/diff";
+import { describeEffect, formatDate, formatDateTime } from "@/lib/format";
+import { DateTime, Deadline, Effect } from "@/components/time";
+import { useNow } from "@/hooks/use-now";
 import {
   useAnalyzeIssue,
   useDismissIssue,
@@ -24,7 +28,13 @@ import {
   useOpenReview,
   useSubmitReview,
 } from "@/lib/api";
-import { ISSUE_STATUS_LABELS, REVIEW_DECISION_LABELS, type IssueStatus } from "@/shared/types";
+import {
+  ISSUE_STATUS_LABELS,
+  REVIEW_DECISION_LABELS,
+  ROLE_LABELS,
+  type IssueStatus,
+  type Role,
+} from "@/shared/types";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/app/issues/$issueId")({
@@ -54,7 +64,65 @@ const STEP_ORDER: Record<IssueStatus, number> = {
   dismissed: 4,
 };
 
+/** What the decisions panel says before anyone has decided, by issue state. */
+const AWAITING_DECISION: Record<IssueStatus, string> = {
+  detected: "No decision yet — a revision has not been drafted for this clause.",
+  analyzing: "No decision yet — a revision is being drafted.",
+  draft_generated: "No decision yet — a draft is waiting for a reviewer.",
+  in_review: "In review — no decision recorded yet.",
+  approved: "No decision has been recorded yet.",
+  rejected: "No decision has been recorded yet.",
+  dismissed: "No decision has been recorded yet.",
+};
+
+type IssuePayload = NonNullable<ReturnType<typeof useIssue>["data"]>;
+
+interface DecisionEntry {
+  id: string;
+  label: string;
+  by: string;
+  role: string;
+  at: string;
+  reason: string | null;
+  versionLabel: string | null;
+}
+
+/**
+ * Every decision on the issue, newest first. Reviews carry approve / reject /
+ * send-back; a dismissal is a decision too, but it is recorded in the audit log
+ * rather than as a review, so it is folded in here — otherwise a dismissed issue
+ * would claim nobody had decided anything.
+ */
+function decisions(data: IssuePayload): DecisionEntry[] {
+  const reviews: DecisionEntry[] = data.issue.reviews.map((review) => ({
+    id: review.id,
+    label:
+      REVIEW_DECISION_LABELS[review.decision as keyof typeof REVIEW_DECISION_LABELS] ??
+      review.decision,
+    by: review.reviewerName,
+    role: ROLE_LABELS[review.reviewerRole as Role] ?? review.reviewerRole,
+    at: review.createdAt,
+    reason: review.comment,
+    versionLabel: review.resultingVersionLabel,
+  }));
+
+  const dismissals: DecisionEntry[] = data.history
+    .filter((entry) => entry.action === "Dismissed compliance issue")
+    .map((entry) => ({
+      id: entry.id,
+      label: "Dismissed",
+      by: entry.actorLabel,
+      role: entry.actorRole,
+      at: entry.timestamp,
+      reason: entry.reason,
+      versionLabel: null,
+    }));
+
+  return [...reviews, ...dismissals].sort((a, b) => b.at.localeCompare(a.at));
+}
+
 function IssueWorkspace() {
+  const now = useNow();
   const { issueId } = Route.useParams();
   const query = useIssue(issueId);
 
@@ -128,16 +196,13 @@ function IssueWorkspace() {
       <PageHeader
         eyebrow={detail ? `${detail.countryName} · ${detail.changeTopic}` : "Compliance issue"}
         title={detail ? `${detail.employeeName} — ${detail.clauseHeading}` : "Compliance issue"}
-        description={
-          detail
-            ? `${detail.changeTitle}. Takes effect ${formatDate(detail.effectiveDate)} (${describeDeadline(detail.effectiveDate)}).`
-            : undefined
-        }
+        description={detail ? `${detail.changeTitle}. ${describeEffect(detail, now)}.` : undefined}
         back={{ to: "/app/issues", label: "Review queue" }}
         actions={
           detail && (
             <>
               <SeverityBadge severity={detail.severity} />
+              <FindingBadge type={detail.findingType} />
               <IssueBadge status={detail.status} />
             </>
           )
@@ -157,6 +222,29 @@ function IssueWorkspace() {
                       <p className="text-sm leading-relaxed text-foreground">
                         {data.issue.explanation}
                       </p>
+
+                      {data.issue.findingType === "needs_information" && (
+                        <div className="rounded-md border border-ochre/40 bg-ochre/10 p-3.5">
+                          <p className="label-caps">
+                            Information needed before anything is drafted
+                          </p>
+                          <ul className="mt-2 space-y-1.5">
+                            {data.issue.missingInformation.map((item) => (
+                              <li
+                                key={item}
+                                className="flex gap-3 text-sm leading-relaxed text-foreground"
+                              >
+                                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-ochre" />
+                                {item}
+                              </li>
+                            ))}
+                          </ul>
+                          <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                            This is not a finding that the contract is non-compliant. Whether the
+                            rule applies, or what it requires, depends on these facts.
+                          </p>
+                        </div>
+                      )}
 
                       <div>
                         <p className="label-caps">Wording at issue — {data.issue.clauseHeading}</p>
@@ -181,7 +269,22 @@ function IssueWorkspace() {
                       </div>
 
                       <p className="border-t border-border pt-3 text-xs text-muted-foreground">
-                        Source: {data.issue.changeSourceReference} ·{" "}
+                        Source: {data.issue.legalCitation ?? data.issue.changeSourceReference}
+                        {data.issue.sourceUrl && (
+                          <>
+                            {" "}
+                            ·{" "}
+                            <a
+                              href={data.issue.sourceUrl}
+                              target="_blank"
+                              rel="noreferrer noopener"
+                              className="inline-flex items-center gap-1 font-medium text-terracotta hover:underline"
+                            >
+                              official text <ExternalLink className="h-3 w-3" />
+                            </a>
+                          </>
+                        )}{" "}
+                        ·{" "}
                         <Link
                           to="/app/changes/$changeId"
                           params={{ changeId: data.issue.changeId }}
@@ -197,7 +300,7 @@ function IssueWorkspace() {
                     <>
                       <Panel
                         title="Proposed revision"
-                        description={`Prepared ${formatDateTime(draft.createdAt)}`}
+                        description={`Prepared ${formatDateTime(draft.createdAt, { local: now !== null })}`}
                         action={<ConfidenceMeter value={draft.confidence} />}
                       >
                         <PanelBody className="space-y-5">
@@ -215,6 +318,11 @@ function IssueWorkspace() {
                             <p className="mt-2 text-sm leading-relaxed text-foreground">
                               {draft.explanation}
                             </p>
+                            {draft.legalCitation && (
+                              <p className="mt-2 text-xs text-muted-foreground">
+                                Relies only on: {draft.legalCitation}
+                              </p>
+                            )}
                           </div>
 
                           <div>
@@ -244,81 +352,41 @@ function IssueWorkspace() {
                       </Panel>
 
                       <Panel
-                        title="Current wording against the proposal"
-                        description={`${stats.removedWords} words removed · ${stats.addedWords} words added`}
+                        title="Tracked changes"
+                        description={`${data.issue.contractVersionLabel ?? "Live version"} against the draft · ${stats.removedWords} words removed · ${stats.addedWords} words added`}
+                        action={
+                          !closed &&
+                          data.canApprove && (
+                            <button
+                              onClick={() => {
+                                setEditing((value) => !value);
+                                if (draftText === null) setDraftText(draft.suggestedText);
+                              }}
+                              className="inline-flex items-center gap-1.5 text-xs font-medium text-terracotta hover:underline"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              {editing ? "Done editing" : "Edit wording"}
+                            </button>
+                          )
+                        }
                       >
-                        <div className="grid gap-px bg-border lg:grid-cols-2">
-                          <div className="bg-card">
-                            <div className="border-b border-border bg-secondary/60 px-5 py-3">
-                              <p className="label-caps">
-                                Current — {data.issue.contractVersionLabel ?? "live"}
-                              </p>
-                            </div>
-                            <p className="px-5 py-5 font-mono text-[13px] leading-[1.9] text-foreground">
-                              {segments.map((segment, index) =>
-                                segment.kind === "added" ? null : (
-                                  <span
-                                    key={index}
-                                    className={
-                                      segment.kind === "removed"
-                                        ? "bg-terracotta/12 text-terracotta line-through decoration-terracotta/50"
-                                        : ""
-                                    }
-                                  >
-                                    {segment.text}
-                                  </span>
-                                ),
-                              )}
+                        {editing && (
+                          <div className="border-b border-border px-5 py-5">
+                            <textarea
+                              value={proposed}
+                              onChange={(event) => setDraftText(event.target.value)}
+                              rows={10}
+                              className="w-full rounded-md border border-border bg-background p-3 font-mono text-[13px] leading-[1.8] outline-none focus:border-terracotta"
+                            />
+                            <p className="mt-2 text-xs text-muted-foreground">
+                              The tracked changes below update as you type. Your edit replaces the
+                              drafted wording when you approve, and is recorded against your name in
+                              the audit trail.
                             </p>
                           </div>
+                        )}
 
-                          <div className="bg-card">
-                            <div className="flex items-center justify-between border-b border-border bg-secondary/60 px-5 py-3">
-                              <p className="label-caps">Proposed — draft</p>
-                              {!closed && data.canApprove && (
-                                <button
-                                  onClick={() => {
-                                    setEditing((value) => !value);
-                                    if (draftText === null) setDraftText(draft.suggestedText);
-                                  }}
-                                  className="inline-flex items-center gap-1.5 text-xs font-medium text-terracotta hover:underline"
-                                >
-                                  <Pencil className="h-3 w-3" />
-                                  {editing ? "Preview" : "Edit wording"}
-                                </button>
-                              )}
-                            </div>
-                            {editing ? (
-                              <div className="px-5 py-5">
-                                <textarea
-                                  value={proposed}
-                                  onChange={(event) => setDraftText(event.target.value)}
-                                  rows={14}
-                                  className="w-full rounded-md border border-border bg-background p-3 font-mono text-[13px] leading-[1.8] outline-none focus:border-terracotta"
-                                />
-                                <p className="mt-2 text-xs text-muted-foreground">
-                                  Your edit replaces the drafted wording when you approve, and is
-                                  recorded against your name in the audit trail.
-                                </p>
-                              </div>
-                            ) : (
-                              <p className="px-5 py-5 font-mono text-[13px] leading-[1.9] text-foreground">
-                                {segments.map((segment, index) =>
-                                  segment.kind === "removed" ? null : (
-                                    <span
-                                      key={index}
-                                      className={
-                                        segment.kind === "added" ? "bg-sage/25 text-foreground" : ""
-                                      }
-                                    >
-                                      {segment.text}
-                                    </span>
-                                  ),
-                                )}
-                              </p>
-                            )}
-                          </div>
-                        </div>
+                        <Redline segments={segments} />
                       </Panel>
 
                       {!closed && (
@@ -407,7 +475,12 @@ function IssueWorkspace() {
                           change the contract.
                         </p>
                         <FormNotice error={analyze.error} />
-                        {data.canAnalyze ? (
+                        {data.issue.findingType === "needs_information" ? (
+                          <InlineNote>
+                            No revision can be prepared until the information above is supplied. If
+                            the rule turns out not to apply, dismiss the issue with the reason.
+                          </InlineNote>
+                        ) : data.canAnalyze ? (
                           <ActionButton
                             variant="primary"
                             loading={analyze.isPending}
@@ -449,42 +522,47 @@ function IssueWorkspace() {
                     </Panel>
                   )}
 
-                  <Panel title="Decisions on this issue">
-                    {data.issue.reviews.length === 0 ? (
+                  <Panel
+                    title="Decisions on this issue"
+                    description="Who decided, when, and why — the record behind any version change."
+                  >
+                    {decisions(data).length === 0 ? (
                       <PanelBody>
                         <p className="text-sm text-muted-foreground">
-                          No decision has been recorded yet.
+                          {AWAITING_DECISION[data.issue.status]}
                         </p>
                       </PanelBody>
                     ) : (
                       <ul className="divide-y divide-border">
-                        {data.issue.reviews.map((entry) => (
+                        {decisions(data).map((entry) => (
                           <li key={entry.id} className="px-5 py-4">
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                              <span className="text-sm font-medium text-ink">
-                                {entry.reviewerName}
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                              <span className="text-sm font-semibold text-ink">
+                                {entry.label}
+                                {entry.versionLabel && (
+                                  <span className="ml-2 font-mono text-xs font-semibold text-sage">
+                                    → {entry.versionLabel}
+                                  </span>
+                                )}
                               </span>
-                              <span className="text-xs text-muted-foreground">
-                                {entry.reviewerRole}
-                              </span>
-                              <span className="text-sm text-foreground">
-                                {REVIEW_DECISION_LABELS[
-                                  entry.decision as keyof typeof REVIEW_DECISION_LABELS
-                                ] ?? entry.decision}
-                              </span>
-                              {entry.resultingVersionLabel && (
-                                <span className="font-mono text-xs font-semibold text-sage">
-                                  → {entry.resultingVersionLabel}
-                                </span>
-                              )}
+                              <time
+                                dateTime={entry.at}
+                                className="font-mono text-xs text-muted-foreground"
+                              >
+                                <DateTime value={entry.at} />
+                              </time>
                             </div>
-                            {entry.comment && (
-                              <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-                                {entry.comment}
-                              </p>
-                            )}
-                            <p className="mt-1 font-mono text-xs text-muted-foreground">
-                              {formatDateTime(entry.createdAt)}
+                            <p className="mt-0.5 text-sm text-foreground">
+                              {entry.by}
+                              <span className="ml-2 text-xs text-muted-foreground">
+                                {entry.role}
+                              </span>
+                            </p>
+                            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                              <span className="label-caps mr-2">Reason</span>
+                              {entry.reason ?? (
+                                <span className="italic">No reason was recorded.</span>
+                              )}
                             </p>
                           </li>
                         ))}
@@ -506,7 +584,11 @@ function IssueWorkspace() {
                         />
                       </dl>
                       <div className="mt-4 border-t border-border pt-4">
-                        <CountryTag code={data.issue.countryCode} name={data.issue.countryName} />
+                        <CountryTag
+                          code={data.issue.countryCode}
+                          name={data.issue.countryName}
+                          subdivision={data.issue.subdivisionName}
+                        />
                       </div>
                       <Link
                         to="/app/contracts/$contractId"
@@ -520,22 +602,35 @@ function IssueWorkspace() {
 
                   <Panel title="Regulation">
                     <PanelBody>
+                      <div className="mb-4">
+                        <VerificationBadge status={data.issue.verificationStatus} />
+                      </div>
                       <dl className="space-y-3">
+                        {data.issue.changeKind === "baseline" ? (
+                          <DefinitionRow label="Status" value={<Effect change={data.issue} />} />
+                        ) : (
+                          <>
+                            <DefinitionRow
+                              label="Published"
+                              value={formatDate(data.issue.publicationDate)}
+                            />
+                            <DefinitionRow
+                              label="Takes effect"
+                              value={formatDate(data.issue.effectiveDate)}
+                            />
+                            <DefinitionRow
+                              label="Deadline"
+                              value={<Deadline value={data.issue.effectiveDate} />}
+                            />
+                          </>
+                        )}
                         <DefinitionRow
-                          label="Published"
-                          value={formatDate(data.issue.publicationDate)}
-                        />
-                        <DefinitionRow
-                          label="Takes effect"
-                          value={formatDate(data.issue.effectiveDate)}
-                        />
-                        <DefinitionRow
-                          label="Deadline"
-                          value={describeDeadline(data.issue.effectiveDate)}
+                          label="Work location"
+                          value={data.issue.subdivisionName ?? data.issue.countryName}
                         />
                       </dl>
                       <p className="mt-4 border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground">
-                        {data.issue.changeSourceReference}
+                        {data.issue.legalCitation ?? data.issue.changeSourceReference}
                       </p>
                     </PanelBody>
                   </Panel>
@@ -665,5 +760,54 @@ function Workflow({ status }: { status: IssueStatus }) {
         );
       })}
     </ol>
+  );
+}
+
+const REMOVED_CLASS = "bg-terracotta/12 text-terracotta line-through decoration-terracotta/60";
+const ADDED_CLASS =
+  "bg-sage/12 text-sage underline decoration-sage/70 decoration-2 underline-offset-2";
+
+/**
+ * A single tracked-changes view, the way Word renders a redline: one passage
+ * in reading order, deletions struck through and insertions underlined. Legal
+ * reviewers read contract changes in exactly this form, so the comparison is
+ * shown that way rather than as two texts they would have to reconcile.
+ */
+function Redline({ segments }: { segments: DiffSegment[] }) {
+  return (
+    <div className="px-5 py-5">
+      <p className="font-mono text-[13px] leading-[1.9] text-foreground">
+        {segments.map((segment, index) => {
+          if (segment.kind === "same") return <span key={index}>{segment.text}</span>;
+
+          // Mark only the words: underlining or striking the trailing space
+          // would run the decoration into the next, unchanged word.
+          const trailing = segment.text.match(/\s*$/)?.[0] ?? "";
+          const words = segment.text.slice(0, segment.text.length - trailing.length);
+          return segment.kind === "removed" ? (
+            <span key={index}>
+              <del className={REMOVED_CLASS}>{words}</del>
+              {trailing}
+            </span>
+          ) : (
+            <span key={index}>
+              <ins className={ADDED_CLASS}>{words}</ins>
+              {trailing}
+            </span>
+          );
+        })}
+      </p>
+
+      <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border pt-3 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-2">
+          <del className={cn("px-1 font-mono", REMOVED_CLASS)}>removed</del>
+          Deleted from the current version
+        </span>
+        <span className="inline-flex items-center gap-2">
+          <ins className={cn("px-1 font-mono", ADDED_CLASS)}>added</ins>
+          Inserted by the draft
+        </span>
+      </div>
+    </div>
   );
 }
