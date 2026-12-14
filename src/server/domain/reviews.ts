@@ -43,8 +43,8 @@ interface DraftRow {
   confidence: number;
 }
 
-function loadIssue(organizationId: string, issueId: string): IssueRow {
-  const row = getDb().get<IssueRow>(
+async function loadIssue(organizationId: string, issueId: string): Promise<IssueRow> {
+  const row = await getDb().get<IssueRow>(
     `SELECT i.id, i.organization_id, i.status, i.contract_id, i.contract_version_id, i.employee_id,
             i.section_id, i.affected_clause,
             rc.title AS change_title, rc.source_reference AS change_source, rc.topic AS change_topic,
@@ -63,8 +63,8 @@ function loadIssue(organizationId: string, issueId: string): IssueRow {
   return row;
 }
 
-function loadCurrentDraft(organizationId: string, issueId: string): DraftRow {
-  const row = getDb().get<DraftRow>(
+async function loadCurrentDraft(organizationId: string, issueId: string): Promise<DraftRow> {
+  const row = await getDb().get<DraftRow>(
     `SELECT id, original_text, suggested_text, provider, model, confidence
      FROM ai_drafts
      WHERE compliance_issue_id = ? AND organization_id = ? AND superseded_at IS NULL
@@ -78,17 +78,17 @@ function loadCurrentDraft(organizationId: string, issueId: string): DraftRow {
 
 /** Moves an issue into active review so the queue shows who is holding it. */
 export async function openReview(context: RequestContext, issueId: string): Promise<void> {
-  const issue = loadIssue(context.organizationId, issueId);
+  const issue = await loadIssue(context.organizationId, issueId);
   if (issue.status === "approved" || issue.status === "rejected" || issue.status === "dismissed") {
     throw workflowState("This issue is already closed.");
   }
 
-  getDb().run("UPDATE compliance_issues SET status = 'in_review', updated_at = ? WHERE id = ?", [
-    new Date().toISOString(),
-    issueId,
-  ]);
+  await getDb().run(
+    "UPDATE compliance_issues SET status = 'in_review', updated_at = ? WHERE id = ?",
+    [new Date().toISOString(), issueId],
+  );
 
-  auditAs(context, {
+  await auditAs(context, {
     action: "Opened review",
     entityType: "compliance_issue",
     entityId: issueId,
@@ -144,20 +144,20 @@ export async function submitReview(
   input: SubmitReviewInput,
 ): Promise<SubmitReviewResult> {
   const db = getDb();
-  const issue = loadIssue(context.organizationId, input.issueId);
+  const issue = await loadIssue(context.organizationId, input.issueId);
 
   if (issue.status === "approved") throw workflowState("This issue has already been approved.");
   if (issue.status === "dismissed")
     throw workflowState("This issue was dismissed. Reopen it to review again.");
 
-  const draft = loadCurrentDraft(context.organizationId, input.issueId);
+  const draft = await loadCurrentDraft(context.organizationId, input.issueId);
   const now = new Date().toISOString();
   const reviewId = newId("rev");
 
   if (input.decision === "changes_requested") {
     context.require("reviews:comment");
-    db.transaction(() => {
-      db.run(
+    await db.transaction(async () => {
+      await db.run(
         `INSERT INTO reviews (id, organization_id, issue_id, ai_draft_id, reviewer_id, decision, comment, created_at)
          VALUES (?, ?, ?, ?, ?, 'changes_requested', ?, ?)`,
         [
@@ -170,13 +170,13 @@ export async function submitReview(
           now,
         ],
       );
-      db.run("UPDATE compliance_issues SET status = 'in_review', updated_at = ? WHERE id = ?", [
-        now,
-        input.issueId,
-      ]);
+      await db.run(
+        "UPDATE compliance_issues SET status = 'in_review', updated_at = ? WHERE id = ?",
+        [now, input.issueId],
+      );
     });
 
-    auditAs(context, {
+    await auditAs(context, {
       action: "Sent draft back for edits",
       entityType: "review",
       entityId: reviewId,
@@ -195,8 +195,8 @@ export async function submitReview(
 
   if (input.decision === "rejected") {
     context.require("reviews:approve");
-    db.transaction(() => {
-      db.run(
+    await db.transaction(async () => {
+      await db.run(
         `INSERT INTO reviews (id, organization_id, issue_id, ai_draft_id, reviewer_id, decision, comment, created_at)
          VALUES (?, ?, ?, ?, ?, 'rejected', ?, ?)`,
         [
@@ -209,14 +209,14 @@ export async function submitReview(
           now,
         ],
       );
-      db.run("UPDATE ai_drafts SET status = 'rejected' WHERE id = ?", [draft.id]);
-      db.run(
+      await db.run("UPDATE ai_drafts SET status = 'rejected' WHERE id = ?", [draft.id]);
+      await db.run(
         "UPDATE compliance_issues SET status = 'rejected', closed_at = ?, updated_at = ? WHERE id = ?",
         [now, now, input.issueId],
       );
     });
 
-    auditAs(context, {
+    await auditAs(context, {
       action: "Rejected draft",
       entityType: "review",
       entityId: reviewId,
@@ -246,16 +246,17 @@ export async function submitReview(
     });
   }
 
-  const currentText = db.get<{ extracted_text: string }>(
+  const currentText = await db.get<{ extracted_text: string }>(
     "SELECT extracted_text FROM contract_versions WHERE id = ? AND organization_id = ?",
     [issue.current_version_id, context.organizationId],
   );
   if (!currentText) throw notFound("Contract version");
 
-  const heading =
-    db.get<{ heading: string }>("SELECT heading FROM contract_sections WHERE id = ?", [
-      issue.section_id ?? "",
-    ])?.heading ?? "Amended clause";
+  const section = await db.get<{ heading: string }>(
+    "SELECT heading FROM contract_sections WHERE id = ?",
+    [issue.section_id ?? ""],
+  );
+  const heading = section?.heading ?? "Amended clause";
 
   const nextText = applyClauseToText(
     currentText.extracted_text,
@@ -274,8 +275,8 @@ export async function submitReview(
     text: nextText,
   });
 
-  db.transaction(() => {
-    db.run(
+  await db.transaction(async () => {
+    await db.run(
       `INSERT INTO reviews
          (id, organization_id, issue_id, ai_draft_id, reviewer_id, decision, comment, approved_text,
           resulting_version_id, created_at)
@@ -292,19 +293,19 @@ export async function submitReview(
         now,
       ],
     );
-    db.run("UPDATE ai_drafts SET status = 'approved' WHERE id = ?", [draft.id]);
-    db.run(
+    await db.run("UPDATE ai_drafts SET status = 'approved' WHERE id = ?", [draft.id]);
+    await db.run(
       "UPDATE compliance_issues SET status = 'approved', closed_at = ?, updated_at = ? WHERE id = ?",
       [now, now, input.issueId],
     );
-    db.run("UPDATE contracts SET last_reviewed_at = ?, updated_at = ? WHERE id = ?", [
+    await db.run("UPDATE contracts SET last_reviewed_at = ?, updated_at = ? WHERE id = ?", [
       now,
       now,
       issue.contract_id,
     ]);
   });
 
-  auditAs(context, {
+  await auditAs(context, {
     action: "Approved clause update",
     entityType: "contract_version",
     entityId: ingest.versionId,
@@ -317,10 +318,14 @@ export async function submitReview(
       model: draft.model,
       edited:
         input.editedText !== undefined && input.editedText.trim() !== draft.suggested_text.trim(),
+      // The legal basis, kept as context next to the reviewer's own reason.
+      regulation: issue.change_source,
     },
     fromVersion: issue.current_version_label,
     toVersion: ingest.label,
-    reason: issue.change_source,
+    // The reviewer's stated justification is the reason the change was
+    // approved; without one, the regulation that prompted it.
+    reason: input.comment?.trim() || issue.change_source,
   });
 
   await notify({
@@ -347,16 +352,16 @@ export async function dismissIssue(
   reason: string,
 ): Promise<void> {
   context.require("issues:dismiss");
-  const issue = loadIssue(context.organizationId, issueId);
+  const issue = await loadIssue(context.organizationId, issueId);
   if (issue.status === "approved") throw workflowState("An approved issue cannot be dismissed.");
 
   const now = new Date().toISOString();
-  getDb().run(
+  await getDb().run(
     "UPDATE compliance_issues SET status = 'dismissed', closed_at = ?, updated_at = ? WHERE id = ?",
     [now, now, issueId],
   );
 
-  auditAs(context, {
+  await auditAs(context, {
     action: "Dismissed compliance issue",
     entityType: "compliance_issue",
     entityId: issueId,

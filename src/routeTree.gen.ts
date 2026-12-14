@@ -21,6 +21,7 @@ import { Route as AppMonitoringRouteImport } from './routes/app.monitoring'
 import { Route as AppNotificationsRouteImport } from './routes/app.notifications'
 import { Route as AppSettingsRouteImport } from './routes/app.settings'
 import { Route as SignInLinkRouteImport } from './routes/sign-in.link'
+import { Route as ApiMonitoringRunRouteImport } from './routes/api.monitoring.run'
 import { Route as AppChangesIndexRouteImport } from './routes/app.changes.index'
 import { Route as AppChangesChangeIdRouteImport } from './routes/app.changes.$changeId'
 import { Route as AppContractsIndexRouteImport } from './routes/app.contracts.index'
@@ -91,6 +92,11 @@ const SignInLinkRoute = SignInLinkRouteImport.update({
   path: '/link',
   getParentRoute: () => SignInRoute,
 } as any)
+const ApiMonitoringRunRoute = ApiMonitoringRunRouteImport.update({
+  id: '/api/monitoring/run',
+  path: '/api/monitoring/run',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppChangesIndexRoute = AppChangesIndexRouteImport.update({
   id: '/changes/',
   path: '/changes/',
@@ -150,6 +156,7 @@ export interface FileRoutesByFullPath {
   '/app/settings': typeof AppSettingsRoute
   '/sign-in/link': typeof SignInLinkRoute
   '/app/': typeof AppIndexRoute
+  '/api/monitoring/run': typeof ApiMonitoringRunRoute
   '/app/changes/$changeId': typeof AppChangesChangeIdRoute
   '/app/contracts/$contractId': typeof AppContractsContractIdRoute
   '/app/contracts/upload': typeof AppContractsUploadRoute
@@ -172,6 +179,7 @@ export interface FileRoutesByTo {
   '/app/settings': typeof AppSettingsRoute
   '/sign-in/link': typeof SignInLinkRoute
   '/app': typeof AppIndexRoute
+  '/api/monitoring/run': typeof ApiMonitoringRunRoute
   '/app/changes/$changeId': typeof AppChangesChangeIdRoute
   '/app/contracts/$contractId': typeof AppContractsContractIdRoute
   '/app/contracts/upload': typeof AppContractsUploadRoute
@@ -196,6 +204,7 @@ export interface FileRoutesById {
   '/app/settings': typeof AppSettingsRoute
   '/sign-in/link': typeof SignInLinkRoute
   '/app/': typeof AppIndexRoute
+  '/api/monitoring/run': typeof ApiMonitoringRunRoute
   '/app/changes/$changeId': typeof AppChangesChangeIdRoute
   '/app/contracts/$contractId': typeof AppContractsContractIdRoute
   '/app/contracts/upload': typeof AppContractsUploadRoute
@@ -221,6 +230,7 @@ export interface FileRouteTypes {
     | '/app/settings'
     | '/sign-in/link'
     | '/app/'
+    | '/api/monitoring/run'
     | '/app/changes/$changeId'
     | '/app/contracts/$contractId'
     | '/app/contracts/upload'
@@ -243,6 +253,7 @@ export interface FileRouteTypes {
     | '/app/settings'
     | '/sign-in/link'
     | '/app'
+    | '/api/monitoring/run'
     | '/app/changes/$changeId'
     | '/app/contracts/$contractId'
     | '/app/contracts/upload'
@@ -266,6 +277,7 @@ export interface FileRouteTypes {
     | '/app/settings'
     | '/sign-in/link'
     | '/app/'
+    | '/api/monitoring/run'
     | '/app/changes/$changeId'
     | '/app/contracts/$contractId'
     | '/app/contracts/upload'
@@ -284,6 +296,7 @@ export interface RootRouteChildren {
   HowItWorksRoute: typeof HowItWorksRoute
   SignInRoute: typeof SignInRouteWithChildren
   SignUpRoute: typeof SignUpRoute
+  ApiMonitoringRunRoute: typeof ApiMonitoringRunRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -371,6 +384,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/sign-in/link'
       preLoaderRoute: typeof SignInLinkRouteImport
       parentRoute: typeof SignInRoute
+    }
+    '/api/monitoring/run': {
+      id: '/api/monitoring/run'
+      path: '/api/monitoring/run'
+      fullPath: '/api/monitoring/run'
+      preLoaderRoute: typeof ApiMonitoringRunRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/app/changes/': {
       id: '/app/changes/'
@@ -492,6 +512,7 @@ const rootRouteChildren: RootRouteChildren = {
   HowItWorksRoute: HowItWorksRoute,
   SignInRoute: SignInRouteWithChildren,
   SignUpRoute: SignUpRoute,
+  ApiMonitoringRunRoute: ApiMonitoringRunRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

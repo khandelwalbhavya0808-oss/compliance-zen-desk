@@ -22,8 +22,8 @@ export interface RequestContext {
   assertOwned<T extends { organization_id: string }>(row: T | undefined, what: string): T;
 }
 
-export function requireAuth(permission?: Permission): RequestContext {
-  const session = requireSession();
+export async function requireAuth(permission?: Permission): Promise<RequestContext> {
+  const session = await requireSession();
   const role = session.user.role;
 
   const context: RequestContext = {

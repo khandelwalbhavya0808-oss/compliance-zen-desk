@@ -4,8 +4,15 @@ import { ArrowRight } from "lucide-react";
 
 import { PageHeader } from "@/components/app-shell";
 import { AsyncSection, EmptyState, Panel } from "@/components/panels";
-import { ConfidenceMeter, CountryTag, IssueBadge, SeverityBadge } from "@/components/status";
-import { describeDeadline, formatDate } from "@/lib/format";
+import {
+  ConfidenceMeter,
+  CountryTag,
+  FindingBadge,
+  IssueBadge,
+  SeverityBadge,
+} from "@/components/status";
+import { formatDate } from "@/lib/format";
+import { Deadline } from "@/components/time";
 import { useIssues, issuesQueryOptions } from "@/lib/api";
 import { ISSUE_STATUS_LABELS, type IssueStatus } from "@/shared/types";
 
@@ -107,7 +114,11 @@ function ReviewQueue() {
                           {issue.jobTitle} · {issue.entityName}
                         </span>
                         <span className="mt-1.5 block">
-                          <CountryTag code={issue.countryCode} name={issue.countryName} />
+                          <CountryTag
+                            code={issue.countryCode}
+                            name={issue.countryName}
+                            subdivision={issue.subdivisionName}
+                          />
                         </span>
                       </span>
 
@@ -116,22 +127,33 @@ function ReviewQueue() {
                         <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
                           {issue.changeTopic}
                         </span>
-                        <span className="mt-1.5 block">
+                        <span className="mt-1.5 flex flex-wrap gap-1.5">
                           <SeverityBadge severity={issue.severity} />
+                          <FindingBadge type={issue.findingType} />
                         </span>
                       </span>
 
                       <span className="text-sm text-foreground">
                         <span className="label-caps mr-2 lg:hidden">Effective</span>
-                        {formatDate(issue.effectiveDate)}
+                        {issue.changeKind === "baseline"
+                          ? "In force"
+                          : formatDate(issue.effectiveDate)}
                         <span className="block text-xs text-muted-foreground">
-                          {describeDeadline(issue.effectiveDate)}
+                          {issue.changeKind === "baseline" ? (
+                            issue.legalCitation
+                          ) : issue.effectiveDate ? (
+                            <Deadline value={issue.effectiveDate} />
+                          ) : (
+                            "Date not stated"
+                          )}
                         </span>
                       </span>
 
                       <span className="text-sm text-muted-foreground">
                         {issue.hasDraft && issue.draftConfidence !== null ? (
                           <ConfidenceMeter value={issue.draftConfidence} />
+                        ) : issue.findingType === "needs_information" ? (
+                          "Waiting for information"
                         ) : (
                           "Not drafted"
                         )}

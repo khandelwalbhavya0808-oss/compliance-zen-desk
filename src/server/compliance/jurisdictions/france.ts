@@ -7,6 +7,7 @@
  * wording. Not manufacturing work is as much a feature as finding it.
  */
 import type { JurisdictionPack, RegulationRule } from "../rules";
+import { franceOfficialSources } from "./european-registries";
 
 const payTransparency: RegulationRule = {
   key: "fr.pay-transparency.reporting",
@@ -39,12 +40,16 @@ export const francePack: JurisdictionPack = {
   rulePackVersion: "fr-2026.06",
   rules: [payTransparency],
   sources: [
+    ...franceOfficialSources,
     {
       key: "fr-legifrance",
       sourceName: "Légifrance — Journal Officiel",
       sourceUrl: "https://www.legifrance.gouv.fr/jorf/jo",
       sourceType: "official_gazette",
       connector: "static_feed",
+      language: "fr",
+      accessNotes:
+        "Bundled sample feed for the demonstration workflow. Its entries are illustrative and were not retrieved from this site; the official sources for this country are registered separately.",
       entries: [
         {
           externalId: "jorf-2026-pay-transparency",

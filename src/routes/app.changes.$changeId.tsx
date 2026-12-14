@@ -1,15 +1,21 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { ExternalLink } from "lucide-react";
 
 import { PageHeader } from "@/components/app-shell";
 import { AsyncSection, DefinitionRow, EmptyState, Panel, PanelBody } from "@/components/panels";
 import {
   ChangeBadge,
+  ChangeKindTag,
   CountryTag,
+  FindingBadge,
   IssueBadge,
   InlineNote,
   SeverityBadge,
+  VerificationBadge,
 } from "@/components/status";
-import { describeDeadline, formatDate, formatDateTime } from "@/lib/format";
+import { formatDate } from "@/lib/format";
+import { DateTime, Deadline, Effect } from "@/components/time";
+import { JURISDICTION_LEVEL_LABELS } from "@/shared/jurisdictions";
 import { useChange, changeQueryOptions } from "@/lib/api";
 
 export const Route = createFileRoute("/app/changes/$changeId")({
@@ -35,6 +41,8 @@ function ChangeDetail() {
         actions={
           change && (
             <>
+              <ChangeKindTag kind={change.changeKind} />
+              <VerificationBadge status={change.verificationStatus} />
               <SeverityBadge severity={change.severity} />
               <ChangeBadge status={change.status} />
             </>
@@ -67,34 +75,61 @@ function ChangeDetail() {
                       </ul>
                     )}
                     <p className="mt-5 border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground">
-                      Source: {data.change.sourceReference}
+                      Source: {data.change.provision ?? data.change.sourceReference}
+                      {data.change.sourceUrl && (
+                        <a
+                          href={data.change.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          className="ml-2 inline-flex items-center gap-1 font-medium text-terracotta hover:underline"
+                        >
+                          Official text <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
                       <span className="mt-0.5 block">
-                        Collected from {data.change.sourceName} · detected{" "}
-                        {formatDateTime(data.change.detectedAt)}
+                        Collected from {data.change.sourceName} · recorded{" "}
+                        <DateTime value={data.change.detectedAt} />
+                        {data.change.verifiedAt
+                          ? ` · checked against the official text on ${formatDate(data.change.verifiedAt)}`
+                          : ""}
                       </span>
                     </p>
+                    {data.change.verificationStatus === "illustrative" && (
+                      <div className="mt-3">
+                        <InlineNote>
+                          Illustrative sample from the demonstration feed. It shows how the workflow
+                          handles a published change; it is not a verified legal update.
+                        </InlineNote>
+                      </div>
+                    )}
                   </PanelBody>
                 </Panel>
 
                 <Panel
                   title="Contracts this reaches"
                   description={
-                    data.change.contractImpact === "process_only"
-                      ? "This regulation changes reporting and process obligations, not contract wording."
-                      : "Each contract was tested against the rule; only genuine gaps are listed."
+                    data.change.verificationStatus === "retrieved"
+                      ? "Retrieved from an official source but not analysed against contracts, so it opens no issues on its own."
+                      : data.change.contractImpact === "process_only"
+                        ? "This regulation changes reporting and process obligations, not contract wording."
+                        : "Each contract in scope was tested against the rule; only gaps and open questions are listed."
                   }
                 >
                   {data.issues.length === 0 ? (
                     <EmptyState
                       title={
-                        data.change.contractImpact === "process_only"
-                          ? "No contract wording changes needed"
-                          : "No contracts are affected"
+                        data.change.verificationStatus === "retrieved"
+                          ? "Not assessed against contracts"
+                          : data.change.contractImpact === "process_only"
+                            ? "No contract wording changes needed"
+                            : "No issues found"
                       }
                       description={
-                        data.change.contractImpact === "process_only"
-                          ? "Kindred tracks the effective date so the reporting obligation is not missed, but no clause has to change."
-                          : "Every contract in scope already satisfies the obligations in this change."
+                        data.change.verificationStatus === "retrieved"
+                          ? "A reviewer should read the official text and decide whether a rule needs updating. Kindred does not act on unverified records."
+                          : data.change.contractImpact === "process_only"
+                            ? "Kindred tracks the effective date so the reporting obligation is not missed, but no clause has to change."
+                            : "No contract in scope was found to conflict with this rule. Contracts outside its jurisdiction are not tested."
                       }
                     />
                   ) : (
@@ -116,9 +151,13 @@ function ChangeDetail() {
                               </span>
                               <span className="mt-1.5 block text-sm text-foreground">
                                 {issue.clauseHeading}
+                                {issue.subdivisionName ? ` · ${issue.subdivisionName}` : ""}
                               </span>
                             </span>
-                            <IssueBadge status={issue.status} />
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <FindingBadge type={issue.findingType} />
+                              <IssueBadge status={issue.status} />
+                            </span>
                           </Link>
                         </li>
                       ))}
@@ -137,7 +176,7 @@ function ChangeDetail() {
                           className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5 py-3 text-sm"
                         >
                           <span className="font-mono text-xs text-muted-foreground">
-                            {formatDateTime(entry.timestamp)}
+                            <DateTime value={entry.timestamp} />
                           </span>
                           <span className="text-foreground">{entry.action}</span>
                           <span className="text-xs text-muted-foreground">
@@ -154,22 +193,41 @@ function ChangeDetail() {
                 <Panel title="Dates">
                   <PanelBody>
                     <dl className="space-y-3">
-                      <DefinitionRow
-                        label="Published"
-                        value={formatDate(data.change.publicationDate)}
-                      />
-                      <DefinitionRow label="Detected" value={formatDate(data.change.detectedAt)} />
-                      <DefinitionRow
-                        label="Takes effect"
-                        value={
-                          <span>
-                            {formatDate(data.change.effectiveDate)}
-                            <span className="block text-xs font-normal text-muted-foreground">
-                              {describeDeadline(data.change.effectiveDate)}
-                            </span>
-                          </span>
-                        }
-                      />
+                      {data.change.changeKind === "baseline" ? (
+                        <>
+                          <DefinitionRow label="Status" value={<Effect change={data.change} />} />
+                          <DefinitionRow
+                            label="Last verified"
+                            value={formatDate(data.change.verifiedAt)}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <DefinitionRow
+                            label="Published"
+                            value={formatDate(data.change.publicationDate)}
+                          />
+                          <DefinitionRow
+                            label="Detected"
+                            value={formatDate(data.change.detectedAt)}
+                          />
+                          <DefinitionRow
+                            label="Takes effect"
+                            value={
+                              data.change.effectiveDate ? (
+                                <span>
+                                  {formatDate(data.change.effectiveDate)}
+                                  <span className="block text-xs font-normal text-muted-foreground">
+                                    <Deadline value={data.change.effectiveDate} />
+                                  </span>
+                                </span>
+                              ) : (
+                                "Not stated by the source"
+                              )
+                            }
+                          />
+                        </>
+                      )}
                     </dl>
                   </PanelBody>
                 </Panel>
@@ -180,6 +238,15 @@ function ChangeDetail() {
                       <CountryTag code={data.change.countryCode} name={data.change.countryName} />
                     </div>
                     <dl className="space-y-3">
+                      <DefinitionRow
+                        label="Level"
+                        value={
+                          data.change.jurisdictionLevel
+                            ? JURISDICTION_LEVEL_LABELS[data.change.jurisdictionLevel]
+                            : "National"
+                        }
+                      />
+                      <DefinitionRow label="Applies in" value={data.change.scopeLabel} />
                       <DefinitionRow
                         label="Contracts affected"
                         value={String(data.change.affectedContracts)}
@@ -194,8 +261,8 @@ function ChangeDetail() {
                     <div className="mt-4 border-t border-border pt-4">
                       <InlineNote>
                         Applicability is decided per contract by the jurisdiction rule, not by
-                        country alone — a regulation about fixed-term probation does not touch a
-                        permanent contract.
+                        country alone. A state or nation-level provision is only tested against
+                        employees recorded in that state or nation.
                       </InlineNote>
                     </div>
                   </PanelBody>

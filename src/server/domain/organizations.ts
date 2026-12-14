@@ -11,6 +11,7 @@ import { AppError, notFound } from "../core/errors";
 import { countryName, isMonitored } from "../compliance/registry";
 import { defaultPreferences } from "../notifications/dispatcher";
 import { ROLES, type Role } from "@/shared/types";
+import { subdivisionName } from "@/shared/jurisdictions";
 
 export interface OrganizationProfile {
   id: string;
@@ -27,8 +28,8 @@ export interface OrganizationProfile {
   monitoredCountryCount: number;
 }
 
-export function getOrganization(organizationId: string): OrganizationProfile {
-  const row = getDb().get<{
+export async function getOrganization(organizationId: string): Promise<OrganizationProfile> {
+  const row = await getDb().get<{
     id: string;
     name: string;
     slug: string;
@@ -42,7 +43,7 @@ export function getOrganization(organizationId: string): OrganizationProfile {
   );
   if (!row) throw notFound("Organisation");
 
-  const counts = getDb().get<{
+  const counts = await getDb().get<{
     employees: number;
     contracts: number;
     entities: number;
@@ -56,12 +57,12 @@ export function getOrganization(organizationId: string): OrganizationProfile {
     [organizationId, organizationId, organizationId, organizationId],
   );
 
-  const monitored = getDb()
-    .all<{ country_code: string }>(
+  const monitored = (
+    await getDb().all<{ country_code: string }>(
       "SELECT DISTINCT country_code FROM employees WHERE organization_id = ?",
       [organizationId],
     )
-    .filter((row) => isMonitored(row.country_code)).length;
+  ).filter((row) => isMonitored(row.country_code)).length;
 
   return {
     id: row.id,
@@ -79,10 +80,10 @@ export function getOrganization(organizationId: string): OrganizationProfile {
   };
 }
 
-export function updateOrganization(
+export async function updateOrganization(
   organizationId: string,
   patch: { name?: string | undefined; headquarters?: string | undefined },
-): void {
+): Promise<void> {
   const fields: string[] = [];
   const params: string[] = [];
   if (patch.name !== undefined) {
@@ -97,7 +98,7 @@ export function updateOrganization(
 
   fields.push("updated_at = ?");
   params.push(new Date().toISOString(), organizationId);
-  getDb().run(`UPDATE organizations SET ${fields.join(", ")} WHERE id = ?`, params);
+  await getDb().run(`UPDATE organizations SET ${fields.join(", ")} WHERE id = ?`, params);
 }
 
 export interface TeamMember {
@@ -111,9 +112,9 @@ export interface TeamMember {
   hasPassword: boolean;
 }
 
-export function listTeam(organizationId: string): TeamMember[] {
-  return getDb()
-    .all<{
+export async function listTeam(organizationId: string): Promise<TeamMember[]> {
+  return (
+    await getDb().all<{
       id: string;
       name: string;
       email: string;
@@ -127,26 +128,28 @@ export function listTeam(organizationId: string): TeamMember[] {
        FROM users WHERE organization_id = ? ORDER BY name`,
       [organizationId],
     )
-    .map((row) => ({
-      id: row.id,
-      name: row.name,
-      email: row.email,
-      role: row.role as Role,
-      status: row.status,
-      lastActiveAt: row.last_active_at,
-      createdAt: row.created_at,
-      hasPassword: row.password_hash !== null,
-    }));
+  ).map((row) => ({
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    role: row.role as Role,
+    status: row.status,
+    lastActiveAt: row.last_active_at,
+    createdAt: row.created_at,
+    hasPassword: row.password_hash !== null,
+  }));
 }
 
-export function inviteUser(input: {
+export async function inviteUser(input: {
   organizationId: string;
   name: string;
   email: string;
   role: Role;
-}): string {
+}): Promise<string> {
   const email = input.email.trim().toLowerCase();
-  const existing = getDb().get<{ id: string }>("SELECT id FROM users WHERE email = ?", [email]);
+  const existing = await getDb().get<{ id: string }>("SELECT id FROM users WHERE email = ?", [
+    email,
+  ]);
   if (existing) {
     throw new AppError("conflict", "Somebody with that email address already has an account.", {
       fields: [{ path: "email", message: "Already in use" }],
@@ -155,29 +158,33 @@ export function inviteUser(input: {
 
   const id = newId("usr");
   const now = new Date().toISOString();
-  getDb().run(
+  await getDb().run(
     `INSERT INTO users (id, organization_id, name, email, role, status, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, 'invited', ?, ?)`,
     [id, input.organizationId, input.name, email, input.role, now, now],
   );
-  defaultPreferences(input.organizationId, id);
+  await defaultPreferences(input.organizationId, id);
   return id;
 }
 
-export function updateUserRole(organizationId: string, userId: string, role: Role): void {
+export async function updateUserRole(
+  organizationId: string,
+  userId: string,
+  role: Role,
+): Promise<void> {
   if (!ROLES.includes(role)) {
     throw new AppError("validation_failed", "Unknown role.", {
       fields: [{ path: "role", message: "Unknown role" }],
     });
   }
-  const user = getDb().get<{ id: string; role: string }>(
+  const user = await getDb().get<{ id: string; role: string }>(
     "SELECT id, role FROM users WHERE id = ? AND organization_id = ?",
     [userId, organizationId],
   );
   if (!user) throw notFound("User");
 
   if (user.role === "owner") {
-    const owners = getDb().get<{ count: number }>(
+    const owners = await getDb().get<{ count: number }>(
       "SELECT COUNT(*) AS count FROM users WHERE organization_id = ? AND role = 'owner' AND status = 'active'",
       [organizationId],
     );
@@ -186,7 +193,7 @@ export function updateUserRole(organizationId: string, userId: string, role: Rol
     }
   }
 
-  getDb().run("UPDATE users SET role = ?, updated_at = ? WHERE id = ?", [
+  await getDb().run("UPDATE users SET role = ?, updated_at = ? WHERE id = ?", [
     role,
     new Date().toISOString(),
     userId,
@@ -201,11 +208,26 @@ export interface CountryCoverage {
   contracts: number;
   openIssues: number;
   changes: number;
+  /** Employees by state/nation, for countries assessed below national level. */
+  subdivisions: Array<{ code: string | null; name: string; employees: number }>;
 }
 
-export function listCoverage(organizationId: string): CountryCoverage[] {
-  return getDb()
-    .all<{
+export async function listCoverage(organizationId: string): Promise<CountryCoverage[]> {
+  const bySubdivision = await getDb().all<{
+    country_code: string;
+    subdivision_code: string | null;
+    employees: number;
+  }>(
+    `SELECT country_code, subdivision_code, COUNT(*) AS employees
+     FROM employees
+     WHERE organization_id = ? AND status = 'active' AND country_code IN ('IN', 'US', 'GB')
+     GROUP BY country_code, subdivision_code
+     ORDER BY employees DESC`,
+    [organizationId],
+  );
+
+  return (
+    await getDb().all<{
       code: string;
       employees: number;
       contracts: number;
@@ -227,13 +249,20 @@ export function listCoverage(organizationId: string): CountryCoverage[] {
        ORDER BY employees DESC`,
       [organizationId, organizationId],
     )
-    .map((row) => ({
-      code: row.code,
-      name: countryName(row.code),
-      monitored: isMonitored(row.code),
-      employees: row.employees,
-      contracts: row.contracts,
-      openIssues: row.open_issues,
-      changes: row.changes,
-    }));
+  ).map((row) => ({
+    code: row.code,
+    name: countryName(row.code),
+    monitored: isMonitored(row.code),
+    employees: row.employees,
+    contracts: row.contracts,
+    openIssues: row.open_issues,
+    changes: row.changes,
+    subdivisions: bySubdivision
+      .filter((entry) => entry.country_code === row.code)
+      .map((entry) => ({
+        code: entry.subdivision_code,
+        name: subdivisionName(entry.subdivision_code) ?? "Location not recorded",
+        employees: entry.employees,
+      })),
+  }));
 }

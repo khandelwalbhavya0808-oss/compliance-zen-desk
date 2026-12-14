@@ -30,6 +30,7 @@ import {
 } from "@/api/auth";
 import {
   createEmployeeFn,
+  deleteEmployeeFn,
   getCountryDirectory,
   getEmployeeFn,
   getOrganizationFn,
@@ -39,6 +40,8 @@ import {
   listAuditFn,
   listEmployeesFn,
   listEntitiesFn,
+  markEmployeeLeftFn,
+  reinstateEmployeeFn,
   updateOrganizationFn,
   updateUserRoleFn,
 } from "@/api/workspace";
@@ -145,6 +148,7 @@ const WORKSPACE_KEYS = [
   "notifications",
   "monitoring",
   "session",
+  "uncontracted-employees",
 ];
 
 export function useInvalidateWorkspace() {
@@ -244,7 +248,12 @@ export const entitiesQueryOptions = () => ({
   queryFn: async () => unwrap(await listEntitiesFn()),
 });
 
-export type EmployeeFilters = { search?: string; countryCode?: string };
+export type EmployeeFilters = {
+  search?: string;
+  countryCode?: string;
+  subdivisionCode?: string;
+  includeLeft?: boolean;
+};
 
 export const employeesQueryOptions = (filters: EmployeeFilters = {}) => ({
   queryKey: queryKeys.employees(filters),
@@ -300,10 +309,37 @@ export function useCreateEmployee() {
       name: string;
       jobTitle: string;
       countryCode: string;
+      subdivisionCode: string | null;
       entityId: string | null;
       employmentType: "permanent" | "fixed_term" | "part_time" | "contractor";
       startDate: string | null;
     }) => unwrap(await createEmployeeFn({ data })),
+    onSuccess: invalidate,
+  });
+}
+
+export function useMarkEmployeeLeft() {
+  const invalidate = useInvalidateWorkspace();
+  return useMutation({
+    mutationFn: async (data: { employeeId: string; leftOn: string; reason?: string }) =>
+      unwrap(await markEmployeeLeftFn({ data })),
+    onSuccess: invalidate,
+  });
+}
+
+export function useReinstateEmployee() {
+  const invalidate = useInvalidateWorkspace();
+  return useMutation({
+    mutationFn: async (data: { employeeId: string }) => unwrap(await reinstateEmployeeFn({ data })),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteEmployee() {
+  const invalidate = useInvalidateWorkspace();
+  return useMutation({
+    mutationFn: async (data: { employeeId: string; confirmName: string; reason?: string }) =>
+      unwrap(await deleteEmployeeFn({ data })),
     onSuccess: invalidate,
   });
 }
@@ -343,7 +379,7 @@ export function useUpdateUserRole() {
 export type ContractFilters = {
   search?: string;
   countryCode?: string;
-  status?: "compliant" | "action_needed" | "in_review" | "draft";
+  status?: "compliant" | "action_needed" | "in_review" | "draft" | "not_assessed" | "archived";
   employeeId?: string;
 };
 
