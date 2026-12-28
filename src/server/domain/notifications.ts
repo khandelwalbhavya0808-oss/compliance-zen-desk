@@ -22,16 +22,16 @@ export interface NotificationView {
   createdAt: string;
 }
 
-export function listNotifications(
+export async function listNotifications(
   organizationId: string,
   userId: string,
   options: { unreadOnly?: boolean | undefined; limit?: number | undefined } = {},
-): NotificationView[] {
+): Promise<NotificationView[]> {
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
   const unread = options.unreadOnly ? "AND read_at IS NULL" : "";
 
-  return getDb()
-    .all<{
+  return (
+    await getDb().all<{
       id: string;
       type: string;
       title: string;
@@ -49,38 +49,46 @@ export function listNotifications(
        LIMIT ?`,
       [organizationId, userId, limit],
     )
-    .map((row) => ({
-      id: row.id,
-      type: row.type as NotificationType,
-      title: row.title,
-      body: row.body,
-      severity: row.severity,
-      entityType: row.entity_type,
-      entityId: row.entity_id,
-      readAt: row.read_at,
-      createdAt: row.created_at,
-    }));
+  ).map((row) => ({
+    id: row.id,
+    type: row.type as NotificationType,
+    title: row.title,
+    body: row.body,
+    severity: row.severity,
+    entityType: row.entity_type,
+    entityId: row.entity_id,
+    readAt: row.read_at,
+    createdAt: row.created_at,
+  }));
 }
 
-export function countUnread(organizationId: string, userId: string): number {
-  const row = getDb().get<{ count: number }>(
+export async function countUnread(organizationId: string, userId: string): Promise<number> {
+  const row = await getDb().get<{ count: number }>(
     "SELECT COUNT(*) AS count FROM notifications WHERE organization_id = ? AND user_id = ? AND read_at IS NULL",
     [organizationId, userId],
   );
   return row?.count ?? 0;
 }
 
-export function markRead(organizationId: string, userId: string, notificationId?: string): number {
+export async function markRead(
+  organizationId: string,
+  userId: string,
+  notificationId?: string,
+): Promise<number> {
   const now = new Date().toISOString();
   if (notificationId) {
-    return getDb().run(
-      "UPDATE notifications SET read_at = ? WHERE id = ? AND organization_id = ? AND user_id = ? AND read_at IS NULL",
-      [now, notificationId, organizationId, userId],
+    return (
+      await getDb().run(
+        "UPDATE notifications SET read_at = ? WHERE id = ? AND organization_id = ? AND user_id = ? AND read_at IS NULL",
+        [now, notificationId, organizationId, userId],
+      )
     ).changes;
   }
-  return getDb().run(
-    "UPDATE notifications SET read_at = ? WHERE organization_id = ? AND user_id = ? AND read_at IS NULL",
-    [now, organizationId, userId],
+  return (
+    await getDb().run(
+      "UPDATE notifications SET read_at = ? WHERE organization_id = ? AND user_id = ? AND read_at IS NULL",
+      [now, organizationId, userId],
+    )
   ).changes;
 }
 
@@ -90,8 +98,11 @@ export interface PreferenceView {
   inAppEnabled: boolean;
 }
 
-export function listPreferences(organizationId: string, userId: string): PreferenceView[] {
-  const rows = getDb().all<{ type: string; email_enabled: number; in_app_enabled: number }>(
+export async function listPreferences(
+  organizationId: string,
+  userId: string,
+): Promise<PreferenceView[]> {
+  const rows = await getDb().all<{ type: string; email_enabled: number; in_app_enabled: number }>(
     "SELECT type, email_enabled, in_app_enabled FROM notification_preferences WHERE organization_id = ? AND user_id = ?",
     [organizationId, userId],
   );
@@ -107,14 +118,14 @@ export function listPreferences(organizationId: string, userId: string): Prefere
   });
 }
 
-export function setPreference(
+export async function setPreference(
   organizationId: string,
   userId: string,
   type: NotificationType,
   patch: { emailEnabled?: boolean | undefined; inAppEnabled?: boolean | undefined },
-): void {
+): Promise<void> {
   const db = getDb();
-  const existing = db.get<{ id: string; email_enabled: number; in_app_enabled: number }>(
+  const existing = await db.get<{ id: string; email_enabled: number; in_app_enabled: number }>(
     "SELECT id, email_enabled, in_app_enabled FROM notification_preferences WHERE user_id = ? AND type = ?",
     [userId, type],
   );
@@ -123,14 +134,14 @@ export function setPreference(
   const inApp = patch.inAppEnabled ?? (existing ? existing.in_app_enabled === 1 : true);
 
   if (existing) {
-    db.run(
+    await db.run(
       "UPDATE notification_preferences SET email_enabled = ?, in_app_enabled = ? WHERE id = ?",
       [email ? 1 : 0, inApp ? 1 : 0, existing.id],
     );
     return;
   }
 
-  db.run(
+  await db.run(
     `INSERT INTO notification_preferences (id, organization_id, user_id, type, email_enabled, in_app_enabled)
      VALUES (?, ?, ?, ?, ?, ?)`,
     [newId("not"), organizationId, userId, type, email ? 1 : 0, inApp ? 1 : 0],
@@ -148,9 +159,9 @@ export interface OutboxEntry {
   error: string | null;
 }
 
-export function listOutbox(organizationId: string, limit = 25): OutboxEntry[] {
-  return getDb()
-    .all<{
+export async function listOutbox(organizationId: string, limit = 25): Promise<OutboxEntry[]> {
+  return (
+    await getDb().all<{
       id: string;
       to_email: string;
       subject: string;
@@ -164,14 +175,14 @@ export function listOutbox(organizationId: string, limit = 25): OutboxEntry[] {
        FROM email_outbox WHERE organization_id = ? ORDER BY created_at DESC LIMIT ?`,
       [organizationId, Math.min(Math.max(limit, 1), 100)],
     )
-    .map((row) => ({
-      id: row.id,
-      toEmail: row.to_email,
-      subject: row.subject,
-      status: row.status,
-      provider: row.provider,
-      createdAt: row.created_at,
-      sentAt: row.sent_at,
-      error: row.error,
-    }));
+  ).map((row) => ({
+    id: row.id,
+    toEmail: row.to_email,
+    subject: row.subject,
+    status: row.status,
+    provider: row.provider,
+    createdAt: row.created_at,
+    sentAt: row.sent_at,
+    error: row.error,
+  }));
 }

@@ -17,6 +17,7 @@ import { getIssueDetail, listIssues } from "@/server/domain/issues";
 import { dismissIssue, openReview, submitReview } from "@/server/domain/reviews";
 import { generateDraftForIssue, describeEngine } from "@/server/ai/service";
 import { runMonitoringCheck } from "@/server/compliance/monitor";
+import { listPackCoverage } from "@/server/compliance/registry";
 import { ISSUE_STATUSES, ROLE_LABELS } from "@/shared/types";
 
 export const listChangesFn = query
@@ -38,18 +39,20 @@ export const listChangesFn = query
 export const getChangeFn = query
   .validator(z.object({ changeId: z.string().min(3).max(60) }))
   .handler(async ({ data }) =>
-    authorized("regulatory.get", "regulatory:read", (context) => ({
-      change: getChange(context.organizationId, data.changeId),
-      issues: listIssues(context.organizationId, { changeId: data.changeId }),
-      history: listAudit(context.organizationId, { entityId: data.changeId, limit: 20 }).entries,
+    authorized("regulatory.get", "regulatory:read", async (context) => ({
+      change: await getChange(context.organizationId, data.changeId),
+      issues: await listIssues(context.organizationId, { changeId: data.changeId }),
+      history: (await listAudit(context.organizationId, { entityId: data.changeId, limit: 20 }))
+        .entries,
     })),
   );
 
 export const getMonitoringStatusFn = query.handler(async () =>
-  authorized("regulatory.monitoring_status", "regulatory:read", () => ({
-    sources: listSources(),
-    runs: listMonitoringRuns(8),
+  authorized("regulatory.monitoring_status", "regulatory:read", async () => ({
+    sources: await listSources(),
+    runs: await listMonitoringRuns(8),
     engine: describeEngine(),
+    coverage: listPackCoverage(),
   })),
 );
 
@@ -69,12 +72,17 @@ export const runMonitoringFn = mutation
         ...(data.sourceIds ? { sourceIds: data.sourceIds } : {}),
       });
 
-      auditAs(context, {
+      await auditAs(context, {
         action: "Ran monitoring check",
         entityType: "regulatory_source",
         entityId: outcome.runId,
         summary: `${outcome.sourcesChecked} sources checked`,
-        metadata: { changesFound: outcome.changesFound, issuesCreated: outcome.issuesCreated },
+        metadata: {
+          changesFound: outcome.changesFound,
+          issuesCreated: outcome.issuesCreated,
+          sourcesFailed: outcome.sourcesFailed,
+          sourcesManual: outcome.sourcesManual,
+        },
       });
 
       return outcome;
@@ -98,13 +106,14 @@ export const listIssuesFn = query
 export const getIssueFn = query
   .validator(z.object({ issueId: z.string().min(3).max(60) }))
   .handler(async ({ data }) =>
-    authorized("issues.get", "issues:read", (context) => ({
-      issue: getIssueDetail(context.organizationId, data.issueId),
+    authorized("issues.get", "issues:read", async (context) => ({
+      issue: await getIssueDetail(context.organizationId, data.issueId),
       engine: describeEngine(),
       canApprove: context.can("reviews:approve"),
       canAnalyze: context.can("issues:analyze"),
       canDismiss: context.can("issues:dismiss"),
-      history: listAudit(context.organizationId, { entityId: data.issueId, limit: 20 }).entries,
+      history: (await listAudit(context.organizationId, { entityId: data.issueId, limit: 20 }))
+        .entries,
     })),
   );
 

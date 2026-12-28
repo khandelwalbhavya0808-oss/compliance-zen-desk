@@ -60,12 +60,12 @@ function outsideRequest<T>(read: () => T): T | undefined {
   }
 }
 
-export function createSession(userId: string, organizationId: string): string {
+export async function createSession(userId: string, organizationId: string): Promise<string> {
   const token = randomBytes(32).toString("base64url");
   const now = new Date();
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
 
-  getDb().run(
+  await getDb().run(
     `INSERT INTO sessions (id, user_id, organization_id, token_hash, created_at, expires_at, last_seen_at, user_agent, ip_hash)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
@@ -105,11 +105,11 @@ interface SessionRow {
 }
 
 /** Returns the signed-in user, or undefined when there is no valid session. */
-export function readSession(): AuthContext | undefined {
+export async function readSession(): Promise<AuthContext | undefined> {
   const token = outsideRequest(() => getCookie(SESSION_COOKIE));
   if (!token) return undefined;
 
-  const row = getDb().get<SessionRow>(
+  const row = await getDb().get<SessionRow>(
     `SELECT s.id AS session_id, s.expires_at, s.last_seen_at, s.organization_id,
             u.id AS user_id, u.name, u.email, u.role, u.status
      FROM sessions s
@@ -126,12 +126,12 @@ export function readSession(): AuthContext | undefined {
   // out mid-approval but the row still expires for an idle browser.
   if (Date.now() - new Date(row.last_seen_at).getTime() > SLIDING_REFRESH_MS) {
     const now = new Date();
-    getDb().run("UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?", [
+    await getDb().run("UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?", [
       now.toISOString(),
       new Date(now.getTime() + SESSION_TTL_MS).toISOString(),
       row.session_id,
     ]);
-    getDb().run("UPDATE users SET last_active_at = ? WHERE id = ?", [
+    await getDb().run("UPDATE users SET last_active_at = ? WHERE id = ?", [
       now.toISOString(),
       row.user_id,
     ]);
@@ -150,16 +150,16 @@ export function readSession(): AuthContext | undefined {
   };
 }
 
-export function requireSession(): AuthContext {
-  const context = readSession();
+export async function requireSession(): Promise<AuthContext> {
+  const context = await readSession();
   if (!context) throw unauthenticated();
   return context;
 }
 
-export function revokeCurrentSession(): void {
+export async function revokeCurrentSession(): Promise<void> {
   const token = getCookie(SESSION_COOKIE);
   if (token) {
-    getDb().run("UPDATE sessions SET revoked_at = ? WHERE token_hash = ?", [
+    await getDb().run("UPDATE sessions SET revoked_at = ? WHERE token_hash = ?", [
       new Date().toISOString(),
       hashToken(token),
     ]);
@@ -167,8 +167,8 @@ export function revokeCurrentSession(): void {
   deleteCookie(SESSION_COOKIE, { path: "/" });
 }
 
-export function revokeAllSessionsForUser(userId: string): void {
-  getDb().run("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", [
+export async function revokeAllSessionsForUser(userId: string): Promise<void> {
+  await getDb().run("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", [
     new Date().toISOString(),
     userId,
   ]);

@@ -35,7 +35,9 @@ export type IdPrefix =
   | "not"
   | "eml"
   | "aud"
-  | "run";
+  | "run"
+  | "sdc"
+  | "chk";
 
 export function newId(prefix: IdPrefix): string {
   return `${prefix}_${Date.now().toString(36)}${randomTail(10)}`;

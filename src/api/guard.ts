@@ -33,7 +33,7 @@ export function authorized<T>(
   permission: Permission,
   fn: (context: RequestContext) => Promise<T> | T,
 ): Promise<ApiResponse<T>> {
-  return operation(name, () => fn(requireAuth(permission)));
+  return operation(name, async () => fn(await requireAuth(permission)));
 }
 
 /** An authorised write. Adds a per-user write budget on top of the permission check. */
@@ -42,8 +42,8 @@ export function authorizedMutation<T>(
   permission: Permission,
   fn: (context: RequestContext) => Promise<T> | T,
 ): Promise<ApiResponse<T>> {
-  return operation(name, () => {
-    const context = requireAuth(permission);
+  return operation(name, async () => {
+    const context = await requireAuth(permission);
     enforceRateLimit(RATE_LIMITS.mutation, context.user.id);
     return fn(context);
   });

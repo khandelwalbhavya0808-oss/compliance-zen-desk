@@ -28,7 +28,7 @@ export interface DemoRequestResult {
 
 export async function recordDemoRequest(input: DemoRequestInput): Promise<DemoRequestResult> {
   const id = newId("aud");
-  getDb().run(
+  await getDb().run(
     `INSERT INTO demo_requests (id, name, email, company, countries, status, ip_hash, created_at)
      VALUES (?, ?, ?, ?, ?, 'received', ?, ?)`,
     [
@@ -55,7 +55,7 @@ export async function recordDemoRequest(input: DemoRequestInput): Promise<DemoRe
       ].join("\n"),
     });
     notified = true;
-    getDb().run("UPDATE demo_requests SET notified = 1 WHERE id = ?", [id]);
+    await getDb().run("UPDATE demo_requests SET notified = 1 WHERE id = ?", [id]);
   } catch (error) {
     logger.warn("enquiries.notification_failed", { transport: transport.name });
     void error;

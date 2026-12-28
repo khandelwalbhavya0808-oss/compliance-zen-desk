@@ -11,10 +11,8 @@ import { readSession } from "@/server/auth/session";
 import { consumeMagicLink, requestMagicLink, signIn, signOut, signUp } from "@/server/auth/service";
 import { getOrganization } from "@/server/domain/organizations";
 import { countUnread } from "@/server/domain/notifications";
-import { demoOrganizationExists, DEMO_ORGANIZATION_SLUG, DEMO_PASSWORD } from "@/server/seed/demo";
-import { getDb } from "@/server/db/driver";
+import { readDemoAccess } from "@/server/auth/demo-access";
 import { permissionsFor } from "@/shared/permissions";
-import { env } from "@/server/core/env";
 
 const emailField = z.string().trim().min(3).max(200).email("Enter a valid email address");
 const passwordField = z
@@ -29,40 +27,26 @@ const passwordField = z
 
 export const getSession = query.handler(async () =>
   operation("auth.session", async () => {
-    const session = readSession();
+    const session = await readSession();
     if (!session) return { authenticated: false as const };
 
     return {
       authenticated: true as const,
       user: session.user,
       permissions: permissionsFor(session.user.role),
-      organization: getOrganization(session.organizationId),
-      unreadNotifications: countUnread(session.organizationId, session.user.id),
+      organization: await getOrganization(session.organizationId),
+      unreadNotifications: await countUnread(session.organizationId, session.user.id),
     };
   }),
 );
 
 /**
  * Credentials for the demonstration organisation, so a first-time visitor can
- * get in without an invitation. Only ever returned outside production, and only
- * while the demo organisation exists.
+ * get in without an invitation. Only ever available locally: see
+ * `readDemoAccess` for the production-like refusal.
  */
 export const getDemoAccess = query.handler(async () =>
-  operation("auth.demo_access", async () => {
-    if (env.isProduction || !env.seedDemoData || !demoOrganizationExists()) {
-      return { available: false as const };
-    }
-
-    const users = getDb().all<{ name: string; email: string; role: string }>(
-      `SELECT u.name, u.email, u.role
-       FROM users u JOIN organizations o ON o.id = u.organization_id
-       WHERE o.slug = ? AND u.is_demo = 1
-       ORDER BY CASE u.role WHEN 'owner' THEN 0 WHEN 'legal' THEN 1 WHEN 'hr' THEN 2 ELSE 3 END`,
-      [DEMO_ORGANIZATION_SLUG],
-    );
-
-    return { available: true as const, password: DEMO_PASSWORD, accounts: users };
-  }),
+  operation("auth.demo_access", () => readDemoAccess()),
 );
 
 export const signUpFn = mutation
@@ -113,7 +97,7 @@ export const consumeMagicLinkFn = mutation
 
 export const signOutFn = mutation.handler(async () =>
   operation("auth.sign_out", async () => {
-    signOut(readSession()?.user);
+    await signOut((await readSession())?.user);
     return { signedOut: true };
   }),
 );

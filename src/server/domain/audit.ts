@@ -43,9 +43,9 @@ export interface AuditInput {
   ipHash?: string | null;
 }
 
-export function recordAudit(input: AuditInput): string {
+export async function recordAudit(input: AuditInput): Promise<string> {
   const id = newId("aud");
-  getDb().run(
+  await getDb().run(
     `INSERT INTO audit_logs
        (id, organization_id, user_id, actor_label, actor_role, action, entity_type, entity_id,
         summary, metadata, from_version, to_version, reason, ip_hash, timestamp)
@@ -72,10 +72,10 @@ export function recordAudit(input: AuditInput): string {
 }
 
 /** Convenience wrapper that fills the actor fields from the request context. */
-export function auditAs(
+export async function auditAs(
   context: RequestContext,
   input: Omit<AuditInput, "organizationId" | "userId" | "actorLabel" | "actorRole" | "ipHash">,
-): string {
+): Promise<string> {
   return recordAudit({
     ...input,
     organizationId: context.organizationId,
@@ -147,7 +147,7 @@ export interface AuditQuery {
   offset?: number | undefined;
 }
 
-export function listAudit(organizationId: string, query: AuditQuery = {}) {
+export async function listAudit(organizationId: string, query: AuditQuery = {}) {
   const where: string[] = ["organization_id = ?"];
   const params: (string | number)[] = [organizationId];
 
@@ -167,17 +167,17 @@ export function listAudit(organizationId: string, query: AuditQuery = {}) {
   const limit = Math.min(Math.max(query.limit ?? 100, 1), 500);
   const offset = Math.max(query.offset ?? 0, 0);
 
-  const total = getDb().get<{ count: number }>(
+  const total = await getDb().get<{ count: number }>(
     `SELECT COUNT(*) AS count FROM audit_logs WHERE ${where.join(" AND ")}`,
     params,
   );
 
-  const rows = getDb().all<AuditRow>(
+  const rows = await getDb().all<AuditRow>(
     `SELECT id, actor_label, actor_role, action, entity_type, entity_id, summary, metadata,
             from_version, to_version, reason, timestamp
      FROM audit_logs
      WHERE ${where.join(" AND ")}
-     ORDER BY timestamp DESC, rowid DESC
+     ORDER BY timestamp DESC, id DESC
      LIMIT ? OFFSET ?`,
     [...params, limit, offset],
   );

@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { ArrowRight, Search, Upload } from "lucide-react";
 
-import { PageHeader, RequirePermission } from "@/components/app-shell";
+import { PageHeader, RequirePermission, SampleTag } from "@/components/app-shell";
 import { SelectInput } from "@/components/actions";
 import { AsyncSection, EmptyState, Panel } from "@/components/panels";
 import { ComplianceBadge, CountryTag } from "@/components/status";
@@ -149,14 +149,21 @@ function Contracts() {
                         className="group grid gap-2 px-5 py-4 transition-colors hover:bg-secondary/50 lg:grid-cols-[1.3fr_1fr_1.1fr_0.9fr_0.9fr_0.6fr] lg:items-center lg:gap-4"
                       >
                         <span className="min-w-0">
-                          <span className="block truncate text-sm font-medium text-ink">
-                            {contract.employeeName}
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="truncate text-sm font-medium text-ink">
+                              {contract.employeeName}
+                            </span>
+                            <SampleTag sample={contract.isSample} />
                           </span>
                           <span className="block truncate text-xs text-muted-foreground">
                             {contract.jobTitle} · {contract.entityName}
                           </span>
                         </span>
-                        <CountryTag code={contract.countryCode} name={contract.countryName} />
+                        <CountryTag
+                          code={contract.countryCode}
+                          name={contract.countryName}
+                          subdivision={contract.subdivisionName}
+                        />
                         <span className="text-sm text-muted-foreground">
                           {contract.contractType}
                         </span>

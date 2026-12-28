@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 
 import { consumeMagicLinkFn } from "@/api/auth";
-import { ApiRequestError, queryKeys, unwrap } from "@/lib/api";
+import { ApiRequestError, queryKeys, call } from "@/lib/api";
 import { ActionButton } from "@/components/actions";
 
 export const Route = createFileRoute("/sign-in/link")({
@@ -23,8 +23,7 @@ function MagicLinkPage() {
   const attempted = useRef(false);
 
   const consume = useMutation({
-    mutationFn: async (value: string) =>
-      unwrap(await consumeMagicLinkFn({ data: { token: value } })),
+    mutationFn: async (value: string) => call(consumeMagicLinkFn({ data: { token: value } })),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: queryKeys.session, refetchType: "all" });
       void navigate({ to: "/app" });

@@ -5,7 +5,8 @@ import { PageHeader } from "@/components/app-shell";
 import { ActionButton, SelectInput } from "@/components/actions";
 import { AsyncSection, EmptyState, Panel } from "@/components/panels";
 import { RoleTag } from "@/components/status";
-import { formatDateTime, humanize } from "@/lib/format";
+import { humanize } from "@/lib/format";
+import { DateTime } from "@/components/time";
 import { useAudit, auditQueryOptions } from "@/lib/api";
 
 export const Route = createFileRoute("/app/audit")({
@@ -97,7 +98,7 @@ function Audit() {
                       className="grid gap-2 px-5 py-4 lg:grid-cols-[1fr_1fr_1.1fr_1.5fr_0.9fr] lg:items-start lg:gap-4"
                     >
                       <span className="font-mono text-xs text-muted-foreground">
-                        {formatDateTime(entry.timestamp)}
+                        <DateTime value={entry.timestamp} />
                       </span>
                       <span>
                         <span className="block text-sm font-medium text-ink">
@@ -118,6 +119,12 @@ function Audit() {
                             Reason: {entry.reason}
                           </span>
                         )}
+                        {typeof entry.metadata["regulation"] === "string" &&
+                          entry.metadata["regulation"] !== entry.reason && (
+                            <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
+                              Regulation: {entry.metadata["regulation"]}
+                            </span>
+                          )}
                       </span>
                       <span className="font-mono text-xs text-muted-foreground">
                         {entry.fromVersion && <span>{entry.fromVersion} → </span>}

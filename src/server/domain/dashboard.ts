@@ -9,11 +9,15 @@ import { getDb } from "../db/driver";
 import { listCoverage, type CountryCoverage } from "./organizations";
 import { listChanges, type ChangeSummary } from "./regulatory";
 import { listIssues, type IssueSummary } from "./issues";
+import { deriveComplianceStatus } from "./contracts";
 
 export interface DashboardOverview {
   compliantPercent: number;
   activeContracts: number;
+  /** Active contracts assessed against at least one rule pack with nothing open. */
   compliantContracts: number;
+  /** Active contracts no verified rule could be run against. Never counted as compliant. */
+  notAssessedContracts: number;
   contractsAffected: number;
   changesRequiringReview: number;
   countriesMonitored: number;
@@ -28,23 +32,34 @@ export interface DashboardOverview {
   reviewQueue: IssueSummary[];
 }
 
-export function getDashboard(organizationId: string): DashboardOverview {
+export async function getDashboard(organizationId: string): Promise<DashboardOverview> {
   const db = getDb();
 
-  const contracts = db.get<{ total: number; affected: number }>(
-    `SELECT
-       (SELECT COUNT(*) FROM contracts WHERE organization_id = ? AND status = 'active') AS total,
-       (SELECT COUNT(DISTINCT contract_id) FROM compliance_issues
-          WHERE organization_id = ? AND status NOT IN ('approved', 'rejected', 'dismissed')) AS affected`,
-    [organizationId, organizationId],
+  const contractRows = await db.all<{
+    status: string;
+    country_code: string;
+    subdivision_code: string | null;
+    actionable_issues: number;
+    in_flight_issues: number;
+  }>(
+    `SELECT c.status, c.country_code, e.subdivision_code,
+            (SELECT COUNT(*) FROM compliance_issues i
+               WHERE i.contract_id = c.id AND i.status IN ('detected', 'draft_generated')) AS actionable_issues,
+            (SELECT COUNT(*) FROM compliance_issues i
+               WHERE i.contract_id = c.id AND i.status IN ('analyzing', 'in_review')) AS in_flight_issues
+     FROM contracts c
+     JOIN employees e ON e.id = c.employee_id
+     WHERE c.organization_id = ? AND c.status = 'active'`,
+    [organizationId],
   );
+  const statuses = contractRows.map((row) => deriveComplianceStatus(row));
 
-  const employees = db.get<{ count: number }>(
+  const employees = await db.get<{ count: number }>(
     "SELECT COUNT(*) AS count FROM employees WHERE organization_id = ? AND status = 'active'",
     [organizationId],
   );
 
-  const openIssues = db.get<{ count: number; pending: number }>(
+  const openIssues = await db.get<{ count: number; pending: number }>(
     `SELECT
        (SELECT COUNT(*) FROM compliance_issues
           WHERE organization_id = ? AND status NOT IN ('approved', 'rejected', 'dismissed')) AS count,
@@ -53,34 +68,41 @@ export function getDashboard(organizationId: string): DashboardOverview {
     [organizationId, organizationId],
   );
 
-  const lastRun = db.get<{ started_at: string }>(
+  const lastRun = await db.get<{ started_at: string }>(
     "SELECT started_at FROM monitoring_runs WHERE status = 'completed' ORDER BY started_at DESC LIMIT 1",
   );
 
-  const nextEffective = db.get<{ effective_date: string }>(
+  const nextEffective = await db.get<{ effective_date: string }>(
     `SELECT MIN(rc.effective_date) AS effective_date
      FROM compliance_issues i
      JOIN regulatory_changes rc ON rc.id = i.regulatory_change_id
-     WHERE i.organization_id = ? AND i.status NOT IN ('approved', 'rejected', 'dismissed')`,
-    [organizationId],
+     WHERE i.organization_id = ? AND i.status NOT IN ('approved', 'rejected', 'dismissed')
+       AND rc.effective_date_known = 1 AND rc.change_kind != 'baseline'
+       AND rc.effective_date >= ?`,
+    [organizationId, new Date().toISOString().slice(0, 10)],
   );
 
-  const coverage = listCoverage(organizationId);
-  const changes = listChanges(organizationId, { relevantOnly: true });
+  const coverage = await listCoverage(organizationId);
+  const changes = await listChanges(organizationId, { relevantOnly: true });
   const attention = changes.filter(
     (c) => c.status === "action_required" || c.status === "in_review",
   );
-  const reviewQueue = listIssues(organizationId, { openOnly: true });
+  const reviewQueue = await listIssues(organizationId, { openOnly: true });
 
-  const activeContracts = contracts?.total ?? 0;
-  const affected = contracts?.affected ?? 0;
-  const compliantContracts = Math.max(activeContracts - affected, 0);
+  const activeContracts = contractRows.length;
+  const compliantContracts = statuses.filter((status) => status === "compliant").length;
+  const notAssessedContracts = statuses.filter((status) => status === "not_assessed").length;
+  const affected = statuses.filter(
+    (status) => status === "action_needed" || status === "in_review",
+  ).length;
+  const assessed = activeContracts - notAssessedContracts;
 
   return {
-    compliantPercent:
-      activeContracts === 0 ? 100 : Math.round((compliantContracts / activeContracts) * 100),
+    // Of the contracts that could be assessed — unassessed ones are not a pass.
+    compliantPercent: assessed === 0 ? 0 : Math.round((compliantContracts / assessed) * 100),
     activeContracts,
     compliantContracts,
+    notAssessedContracts,
     contractsAffected: affected,
     changesRequiringReview: attention.length,
     countriesMonitored: coverage.filter((c) => c.monitored).length,

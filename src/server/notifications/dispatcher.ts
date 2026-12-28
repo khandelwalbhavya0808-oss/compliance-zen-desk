@@ -66,7 +66,7 @@ export async function notify(input: NotifyInput): Promise<number> {
     : `u.role IN (${audience.map(() => "?").join(", ")})`;
 
   // Parameter order follows the statement: preference type, organisation, audience.
-  const recipients = getDb().all<RecipientRow>(
+  const recipients = await getDb().all<RecipientRow>(
     `SELECT u.id, u.email, u.role, p.email_enabled, p.in_app_enabled
      FROM users u
      LEFT JOIN notification_preferences p ON p.user_id = u.id AND p.type = ?
@@ -108,13 +108,14 @@ export async function notify(input: NotifyInput): Promise<number> {
   return delivered;
 }
 
-export function defaultPreferences(organizationId: string, userId: string): void {
+export async function defaultPreferences(organizationId: string, userId: string): Promise<void> {
   const db = getDb();
   for (const type of NOTIFICATION_TYPES) {
-    db.run(
-      `INSERT OR IGNORE INTO notification_preferences
+    await db.run(
+      `INSERT INTO notification_preferences
          (id, organization_id, user_id, type, email_enabled, in_app_enabled)
-       VALUES (?, ?, ?, ?, ?, 1)`,
+       VALUES (?, ?, ?, ?, ?, 1)
+       ON CONFLICT DO NOTHING`,
       [newId("not"), organizationId, userId, type, type === "regulatory_change_detected" ? 0 : 1],
     );
   }

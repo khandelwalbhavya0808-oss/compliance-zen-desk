@@ -7,6 +7,11 @@
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
 export default defineConfig({
+  // Build a Node server instead of the wrapper's default Cloudflare Workers bundle. The app
+  // needs Node's scrypt (password hashing) and TCP sockets (the `pg` Postgres driver), which
+  // Workers does not provide. This only overrides the preset of the nitro plugin the wrapper
+  // already registers; it does not add a second one. Output: .output/server/index.mjs.
+  nitro: { preset: "node-server" },
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this

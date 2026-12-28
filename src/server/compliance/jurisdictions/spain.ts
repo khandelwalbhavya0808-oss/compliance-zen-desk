@@ -12,6 +12,7 @@ import {
   type JurisdictionPack,
   type RegulationRule,
 } from "../rules";
+import { spainOfficialSources } from "./european-registries";
 
 const remoteAllowance: RegulationRule = {
   key: "es.trabajo-distancia.allowance",
@@ -71,12 +72,16 @@ export const spainPack: JurisdictionPack = {
   rulePackVersion: "es-2026.07",
   rules: [remoteAllowance],
   sources: [
+    ...spainOfficialSources,
     {
       key: "es-boe",
       sourceName: "Boletín Oficial del Estado",
       sourceUrl: "https://www.boe.es/diario_boe/",
       sourceType: "official_gazette",
       connector: "static_feed",
+      language: "es",
+      accessNotes:
+        "Bundled sample feed for the demonstration workflow. Its entries are illustrative and were not retrieved from this site; the official sources for this country are registered separately.",
       entries: [
         {
           externalId: "boe-2026-trabajo-distancia-decreto",

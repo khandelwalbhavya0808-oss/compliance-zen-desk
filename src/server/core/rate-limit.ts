@@ -50,6 +50,10 @@ export const RATE_LIMITS = {
   upload: { name: "upload", limit: 30, windowMs: 60_000 },
   aiAnalysis: { name: "ai-analysis", limit: 20, windowMs: 60_000 },
   monitoringRun: { name: "monitoring-run", limit: 10, windowMs: 60_000 },
+  /** Calls to the scheduler endpoint per client, counted before the secret is checked. */
+  monitorTriggerAttempt: { name: "monitor-trigger", limit: 10, windowMs: 60_000 },
+  /** Authenticated scheduled passes, across all clients: enough for a 5-minute cron. */
+  scheduledMonitoring: { name: "scheduled-monitoring", limit: 12, windowMs: 60 * 60_000 },
   demoRequest: { name: "demo-request", limit: 5, windowMs: 60 * 60_000 },
   mutation: { name: "mutation", limit: 240, windowMs: 60_000 },
 } as const satisfies Record<string, RateLimitRule>;

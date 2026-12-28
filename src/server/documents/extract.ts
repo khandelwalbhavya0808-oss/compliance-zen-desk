@@ -1,11 +1,11 @@
 /**
  * Text extraction — step 3 of the pipeline.
  *
- * Runs on platform primitives only (`DecompressionStream`, `TextDecoder`) so it
- * works on Node and on an edge runtime without a native parser. DOCX is read
- * properly from its ZIP container; PDF extraction is best-effort over content
- * streams and reports honestly when it cannot read enough, rather than storing
- * a half-empty contract and pretending the analysis is complete.
+ * DOCX is read from its ZIP container with platform primitives
+ * (`DecompressionStream`, `TextDecoder`). PDF goes through pdf.js, which
+ * decodes the font encodings real contracts use. Every format must produce
+ * readable text of a useful length; otherwise extraction fails with a clear
+ * message rather than storing junk and pretending the analysis is complete.
  */
 import { AppError } from "../core/errors";
 import type { SupportedFormat } from "./validate";
@@ -13,12 +13,29 @@ import type { SupportedFormat } from "./validate";
 export interface ExtractionResult {
   text: string;
   characters: number;
-  method: "plaintext" | "docx-xml" | "pdf-content-stream" | "manual";
+  method: "plaintext" | "docx-xml" | "pdf-text" | "manual";
   /** Low confidence tells the pipeline to ask a human to confirm the text. */
   confidence: number;
 }
 
 const MIN_USEFUL_CHARACTERS = 200;
+/** Share of characters that must be ordinary text for a document to be accepted. */
+const MIN_READABLE_SHARE = 0.85;
+const MIN_WORDS = 40;
+
+/**
+ * True when text reads like a document: mostly letters (any script), digits,
+ * whitespace and ordinary punctuation, with enough real words. Rejects the
+ * byte soup a failed PDF decode produces, which can be long enough to pass a
+ * length check on its own.
+ */
+export function isReadableText(text: string): boolean {
+  if (text.length === 0) return false;
+  const readable =
+    text.match(/[\p{L}\p{M}\p{N}\p{Zs}\n\t.,;:!?'"‘’“”()[\]\-–—/&%€£$§@#*+=_°…•]/gu)?.length ?? 0;
+  const words = text.match(/\p{L}{2,}/gu)?.length ?? 0;
+  return readable / text.length >= MIN_READABLE_SHARE && words >= MIN_WORDS;
+}
 
 async function inflate(bytes: Uint8Array, format: "deflate" | "deflate-raw"): Promise<Uint8Array> {
   const stream = new Blob([bytes as BlobPart])
@@ -105,102 +122,78 @@ async function extractDocx(bytes: Uint8Array): Promise<string> {
 
 /* ------------------------------------------------------------------ PDF --- */
 
-function decodePdfString(raw: string): string {
-  let out = "";
-  for (let i = 0; i < raw.length; i += 1) {
-    const char = raw[i];
-    if (char !== "\\") {
-      out += char;
-      continue;
-    }
-    const next = raw[i + 1];
-    i += 1;
-    switch (next) {
-      case "n":
-        out += "\n";
-        break;
-      case "r":
-        out += "\r";
-        break;
-      case "t":
-        out += "\t";
-        break;
-      case "b":
-      case "f":
-        out += " ";
-        break;
-      case "(":
-      case ")":
-      case "\\":
-        out += next;
-        break;
-      default: {
-        if (next && next >= "0" && next <= "7") {
-          const octal = raw.slice(i, i + 3).match(/^[0-7]{1,3}/)?.[0] ?? next;
-          i += octal.length - 1;
-          out += String.fromCharCode(parseInt(octal, 8));
-        } else if (next) {
-          out += next;
-        }
-      }
-    }
-  }
-  return out;
+interface PdfTextItem {
+  str?: unknown;
+  hasEOL?: unknown;
+  transform?: unknown;
 }
 
-/** Pulls the literal strings out of a PDF content stream's text operators. */
-function contentStreamToText(content: string): string {
-  let out = "";
-  const operator = /\((?:\\.|[^\\()])*\)|\bTJ\b|\bTj\b|\bTd\b|\bTD\b|\bT\*\b|\bET\b/gs;
-  let pendingStrings: string[] = [];
-
-  for (const match of content.matchAll(operator)) {
-    const token = match[0];
-    if (token.startsWith("(")) {
-      pendingStrings.push(decodePdfString(token.slice(1, -1)));
-      continue;
-    }
-    if (token === "Tj" || token === "TJ") {
-      out += pendingStrings.join("");
-      pendingStrings = [];
-      continue;
-    }
-    // Positioning operators end a visual line.
-    pendingStrings = [];
-    out += "\n";
-  }
-  return out;
-}
-
+/**
+ * PDF text through pdf.js (via `unpdf`, a serverless build with no worker).
+ * Real contracts come out of Word, Google Docs and browsers with CID fonts,
+ * `Identity-H` encodings and `ToUnicode` maps; pdf.js decodes all of those.
+ * Lines are rebuilt from pdf.js's end-of-line flags and vertical position, so
+ * clause headings stay on their own lines for the section parser.
+ */
 async function extractPdf(bytes: Uint8Array): Promise<string> {
-  const latin = new TextDecoder("latin1").decode(bytes);
-  let text = "";
-
-  const streamPattern = /stream\r?\n?/g;
-  for (const match of latin.matchAll(streamPattern)) {
-    const start = (match.index ?? 0) + match[0].length;
-    const end = latin.indexOf("endstream", start);
-    if (end === -1) continue;
-
-    const slice = bytes.subarray(start, end);
-    let content: string;
-    try {
-      content = new TextDecoder("latin1").decode(await inflate(slice, "deflate"));
-    } catch {
-      content = latin.slice(start, end);
-    }
-    if (!content.includes("Tj") && !content.includes("TJ")) continue;
-    text += `${contentStreamToText(content)}\n`;
+  const { getDocumentProxy } = await import("unpdf");
+  let document: Awaited<ReturnType<typeof getDocumentProxy>>;
+  try {
+    // pdf.js may take ownership of the buffer, so it gets a copy.
+    document = await getDocumentProxy(new Uint8Array(bytes));
+  } catch {
+    throw new AppError(
+      "extraction_failed",
+      "That PDF could not be opened. It may be damaged or password-protected.",
+    );
   }
 
-  return text;
+  const pages: string[] = [];
+  try {
+    for (let number = 1; number <= document.numPages; number += 1) {
+      const page = await document.getPage(number);
+      const content = await page.getTextContent();
+      let text = "";
+      let lastY: number | null = null;
+      for (const raw of content.items as PdfTextItem[]) {
+        const str = typeof raw.str === "string" ? raw.str : "";
+        const transform = Array.isArray(raw.transform) ? (raw.transform as unknown[]) : [];
+        const y = typeof transform[5] === "number" ? transform[5] : null;
+        // A move to a different baseline starts a new line even without a flag.
+        if (lastY !== null && y !== null && Math.abs(y - lastY) > 2 && !text.endsWith("\n")) {
+          text += "\n";
+        }
+        text += str;
+        if (raw.hasEOL === true) text += "\n";
+        if (y !== null) lastY = y;
+      }
+      pages.push(text);
+    }
+  } finally {
+    await document.loadingTask.destroy().catch(() => undefined);
+  }
+  return pages.join("\n\n");
 }
 
 /* ------------------------------------------------------------- normalise --- */
 
+/**
+ * Drops NUL and other control characters (keeping tab and newline). They are
+ * never contract text, and left in they also hide junk from length checks.
+ */
+function stripControlCharacters(text: string): string {
+  let out = "";
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    const control =
+      (code < 0x20 && code !== 0x09 && code !== 0x0a) || (code >= 0x7f && code <= 0x9f);
+    if (!control) out += char;
+  }
+  return out;
+}
+
 export function normalizeExtractedText(raw: string): string {
-  return raw
-    .replace(/\r\n?/g, "\n")
+  return stripControlCharacters(raw.replace(/\r\n?/g, "\n"))
     .replace(/\u00a0/g, " ")
     .replace(/[ \t]+/g, " ")
     .replace(/ *\n */g, "\n")
@@ -227,7 +220,7 @@ export async function extractText(
       break;
     case "pdf":
       raw = await extractPdf(bytes);
-      method = "pdf-content-stream";
+      method = "pdf-text";
       break;
     default:
       throw new AppError("unsupported_media", "Unsupported document format.");
@@ -235,11 +228,11 @@ export async function extractText(
 
   const text = normalizeExtractedText(raw);
 
-  if (text.length < MIN_USEFUL_CHARACTERS) {
+  if (text.length < MIN_USEFUL_CHARACTERS || !isReadableText(text)) {
     throw new AppError(
       "extraction_failed",
       format === "pdf"
-        ? "This PDF looks scanned or uses embedded fonts we cannot read. Upload a .docx or paste the contract text instead."
+        ? "We could not read the text in this PDF. It may be a scan or image, or protected. Upload a .docx or paste the contract text instead."
         : "We could not read enough text from that file to analyse it.",
       { details: { charactersFound: text.length, format } },
     );
@@ -249,13 +242,13 @@ export async function extractText(
     text,
     characters: text.length,
     method,
-    confidence: method === "plaintext" ? 1 : method === "docx-xml" ? 0.95 : 0.7,
+    confidence: method === "plaintext" ? 1 : method === "docx-xml" ? 0.95 : 0.85,
   };
 }
 
 export function acceptManualText(text: string): ExtractionResult {
   const normalized = normalizeExtractedText(text);
-  if (normalized.length < MIN_USEFUL_CHARACTERS) {
+  if (normalized.length < MIN_USEFUL_CHARACTERS || !isReadableText(normalized)) {
     throw new AppError(
       "extraction_failed",
       "Paste the full contract text — this is too short to analyse.",

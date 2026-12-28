@@ -10,6 +10,7 @@ import {
   type JurisdictionPack,
   type RegulationRule,
 } from "../rules";
+import { irelandOfficialSources } from "./european-registries";
 
 const REQUIRED_DAYS = 7;
 
@@ -58,12 +59,16 @@ export const irelandPack: JurisdictionPack = {
   rulePackVersion: "ie-2026.08",
   rules: [sickLeave],
   sources: [
+    ...irelandOfficialSources,
     {
       key: "ie-irishstatutebook",
       sourceName: "Irish Statute Book — Commencement Orders",
       sourceUrl: "https://www.irishstatutebook.ie/",
       sourceType: "official_gazette",
       connector: "static_feed",
+      language: "en",
+      accessNotes:
+        "Bundled sample feed for the demonstration workflow. Its entries are illustrative and were not retrieved from this site; the official sources for this country are registered separately.",
       entries: [
         {
           externalId: "isb-2026-sick-leave-commencement",

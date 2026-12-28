@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Search, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
-import { PageHeader, RequirePermission } from "@/components/app-shell";
+import { PageHeader, RequirePermission, SampleTag } from "@/components/app-shell";
 import { ActionButton, SelectInput, TextInput } from "@/components/actions";
 import { AsyncSection, EmptyState, FormNotice, Panel, PanelBody } from "@/components/panels";
 import { ComplianceBadge, CountryTag, InlineNote, MonitoringTag } from "@/components/status";
@@ -35,8 +35,12 @@ export const Route = createFileRoute("/app/employees/")({
 function Employees() {
   const [search, setSearch] = useState("");
   const [adding, setAdding] = useState(false);
+  const [includeLeft, setIncludeLeft] = useState(false);
 
-  const employees = useEmployees(search.trim() ? { search: search.trim() } : {});
+  const employees = useEmployees({
+    ...(search.trim() ? { search: search.trim() } : {}),
+    ...(includeLeft ? { includeLeft: true } : {}),
+  });
 
   return (
     <>
@@ -60,14 +64,25 @@ function Employees() {
       <div className="px-5 py-8 sm:px-8">
         {adding && <AddEmployeeForm onDone={() => setAdding(false)} />}
 
-        <div className="relative max-w-md">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search name, role or entity"
-            className="w-full rounded-md border border-border bg-card py-2 pl-9 pr-3 text-sm outline-none focus:border-terracotta"
-          />
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="relative w-full max-w-md">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search name, role or entity"
+              className="w-full rounded-md border border-border bg-card py-2 pl-9 pr-3 text-sm outline-none focus:border-terracotta"
+            />
+          </div>
+          <label className="flex items-center gap-2 text-sm text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={includeLeft}
+              onChange={(event) => setIncludeLeft(event.target.checked)}
+              className="h-4 w-4 rounded border-border accent-terracotta"
+            />
+            Include people who have left
+          </label>
         </div>
 
         <Panel className="mt-6">
@@ -99,15 +114,22 @@ function Employees() {
                       className="grid gap-2 px-5 py-4 transition-colors hover:bg-secondary/50 lg:grid-cols-[1.3fr_1fr_1.2fr_1fr_1fr] lg:items-center lg:gap-4"
                     >
                       <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium text-ink">
-                          {employee.name}
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-sm font-medium text-ink">
+                            {employee.name}
+                          </span>
+                          <SampleTag sample={employee.isSample} />
                         </span>
                         <span className="block truncate text-xs text-muted-foreground">
                           {employee.jobTitle}
                         </span>
                       </span>
                       <span>
-                        <CountryTag code={employee.countryCode} name={employee.countryName} />
+                        <CountryTag
+                          code={employee.countryCode}
+                          name={employee.countryName}
+                          subdivision={employee.subdivisionName}
+                        />
                         <span className="mt-0.5 block">
                           <MonitoringTag monitored={employee.monitored} />
                         </span>
@@ -145,6 +167,7 @@ function AddEmployeeForm({ onDone }: { onDone: () => void }) {
     name: "",
     jobTitle: "",
     countryCode: "",
+    subdivisionCode: "",
     entityId: "",
     employmentType: "permanent" as EmploymentType,
     startDate: "",
@@ -160,6 +183,7 @@ function AddEmployeeForm({ onDone }: { onDone: () => void }) {
         name: form.name,
         jobTitle: form.jobTitle,
         countryCode: form.countryCode,
+        subdivisionCode: form.subdivisionCode || null,
         entityId: form.entityId || null,
         employmentType: form.employmentType,
         startDate: form.startDate || null,
@@ -205,7 +229,9 @@ function AddEmployeeForm({ onDone }: { onDone: () => void }) {
               label="Country of employment"
               required
               value={form.countryCode}
-              onChange={(event) => setForm({ ...form, countryCode: event.target.value })}
+              onChange={(event) =>
+                setForm({ ...form, countryCode: event.target.value, subdivisionCode: "" })
+              }
               {...(fieldErrors["countryCode"] ? { error: fieldErrors["countryCode"] } : {})}
             >
               <option value="">Select…</option>
@@ -216,6 +242,25 @@ function AddEmployeeForm({ onDone }: { onDone: () => void }) {
                 </option>
               ))}
             </SelectInput>
+
+            {selectedCountry && selectedCountry.subdivisions.length > 0 && (
+              <SelectInput
+                label={selectedCountry.subdivisionLabel ?? "Subdivision"}
+                required
+                value={form.subdivisionCode}
+                onChange={(event) => setForm({ ...form, subdivisionCode: event.target.value })}
+                {...(fieldErrors["subdivisionCode"]
+                  ? { error: fieldErrors["subdivisionCode"] }
+                  : {})}
+              >
+                <option value="">Select…</option>
+                {selectedCountry.subdivisions.map((subdivision) => (
+                  <option key={subdivision.code} value={subdivision.code}>
+                    {subdivision.name}
+                  </option>
+                ))}
+              </SelectInput>
+            )}
 
             <SelectInput
               label="Employing entity"
@@ -252,6 +297,14 @@ function AddEmployeeForm({ onDone }: { onDone: () => void }) {
             onChange={(event) => setForm({ ...form, startDate: event.target.value })}
             className="max-w-xs"
           />
+
+          {selectedCountry && selectedCountry.subdivisions.length > 0 && (
+            <InlineNote>
+              Employment law in {selectedCountry.name} differs by{" "}
+              {(selectedCountry.subdivisionLabel ?? "location").toLowerCase()}. National rules apply
+              everywhere; local rules apply only where the employee works.
+            </InlineNote>
+          )}
 
           {selectedCountry && !selectedCountry.monitored && (
             <InlineNote>

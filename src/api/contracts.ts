@@ -27,7 +27,9 @@ export const listContractsFn = query
     z.object({
       search: z.string().trim().max(120).optional(),
       countryCode: z.string().length(2).optional(),
-      status: z.enum(["compliant", "action_needed", "in_review", "draft"]).optional(),
+      status: z
+        .enum(["compliant", "action_needed", "in_review", "draft", "not_assessed", "archived"])
+        .optional(),
       employeeId: z.string().max(60).optional(),
     }),
   )
@@ -40,16 +42,16 @@ export const listContractsFn = query
 export const getContractFn = query
   .validator(z.object({ contractId: z.string().min(3).max(60) }))
   .handler(async ({ data }) =>
-    authorized("contracts.get", "contracts:read", (context) => {
-      const contract = getContractSummary(context.organizationId, data.contractId);
-      const versions = listContractVersions(context.organizationId, data.contractId);
+    authorized("contracts.get", "contracts:read", async (context) => {
+      const contract = await getContractSummary(context.organizationId, data.contractId);
+      const versions = await listContractVersions(context.organizationId, data.contractId);
       const current = versions.find((version) => version.isCurrent) ?? versions[0];
       return {
         contract,
         versions,
         sections: current ? listSections(context.organizationId, current.id) : [],
-        issues: listIssues(context.organizationId, { contractId: data.contractId }),
-        history: listAudit(context.organizationId, { entityId: data.contractId, limit: 25 })
+        issues: await listIssues(context.organizationId, { contractId: data.contractId }),
+        history: (await listAudit(context.organizationId, { entityId: data.contractId, limit: 25 }))
           .entries,
       };
     }),
@@ -58,14 +60,14 @@ export const getContractFn = query
 export const getVersionFn = query
   .validator(z.object({ versionId: z.string().min(3).max(60) }))
   .handler(async ({ data }) =>
-    authorized("contracts.version", "contracts:read", (context) => ({
-      text: getVersionText(context.organizationId, data.versionId),
-      sections: listSections(context.organizationId, data.versionId),
+    authorized("contracts.version", "contracts:read", async (context) => ({
+      text: await getVersionText(context.organizationId, data.versionId),
+      sections: await listSections(context.organizationId, data.versionId),
     })),
   );
 
 export const getUploadConstraints = query.handler(async () =>
-  authorized("contracts.upload_constraints", "contracts:read", () => ({
+  authorized("contracts.upload_constraints", "contracts:read", async () => ({
     acceptedExtensions: [...ACCEPTED_EXTENSIONS],
     maxBytes: MAX_UPLOAD_BYTES,
   })),
@@ -142,7 +144,7 @@ export const uploadContractFn = mutation
         ...(pastedText ? { text: pastedText } : {}),
       });
 
-      auditAs(context, {
+      await auditAs(context, {
         action: "Uploaded contract",
         entityType: "contract",
         entityId: result.contractId,
@@ -179,7 +181,7 @@ export const addContractVersionFn = mutation
 
       const contractId = formString(data, "contractId");
       if (!contractId) throw new AppError("validation_failed", "Missing contract.");
-      const contract = getContractSummary(context.organizationId, contractId);
+      const contract = await getContractSummary(context.organizationId, contractId);
 
       const file = data.get("file");
       const pastedText = formString(data, "text");
@@ -199,7 +201,7 @@ export const addContractVersionFn = mutation
         ...(pastedText ? { text: pastedText } : {}),
       });
 
-      auditAs(context, {
+      await auditAs(context, {
         action: "Uploaded new contract version",
         entityType: "contract_version",
         entityId: result.versionId,
@@ -226,10 +228,10 @@ export const addContractVersionFn = mutation
 export const downloadDocumentFn = mutation
   .validator(z.object({ documentId: z.string().min(3).max(60) }))
   .handler(async ({ data }) =>
-    authorizedMutation("documents.download", "documents:download", (context) => {
-      const { meta, bytes } = readDocument(context.organizationId, data.documentId);
+    authorizedMutation("documents.download", "documents:download", async (context) => {
+      const { meta, bytes } = await readDocument(context.organizationId, data.documentId);
 
-      auditAs(context, {
+      await auditAs(context, {
         action: "Downloaded contract document",
         entityType: "document",
         entityId: meta.id,
@@ -247,14 +249,20 @@ export const downloadDocumentFn = mutation
 
 /** Employees who do not yet have a contract on file — the upload form's options. */
 export const listUncontractedEmployeesFn = query.handler(async () =>
-  authorized("contracts.uncontracted", "contracts:upload", (context) =>
-    getDb().all<{ id: string; name: string; country_code: string; job_title: string }>(
-      `SELECT e.id, e.name, e.country_code, e.job_title
+  authorized(
+    "contracts.uncontracted",
+    "contracts:upload",
+    async (context) =>
+      await getDb().all<{ id: string; name: string; country_code: string; job_title: string }>(
+        `SELECT e.id, e.name, e.country_code, e.job_title
        FROM employees e
        WHERE e.organization_id = ? AND e.status = 'active'
-         AND NOT EXISTS (SELECT 1 FROM contracts c WHERE c.employee_id = e.id AND c.status != 'archived')
+         AND NOT EXISTS (
+           SELECT 1 FROM contracts c
+           WHERE c.employee_id = e.id AND c.status != 'archived' AND c.current_version_id IS NOT NULL
+         )
        ORDER BY e.name`,
-      [context.organizationId],
-    ),
+        [context.organizationId],
+      ),
   ),
 );

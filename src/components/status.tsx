@@ -12,6 +12,14 @@ import {
   type IssueStatus,
   type Severity,
 } from "@/shared/types";
+import {
+  CHANGE_KIND_LABELS,
+  FINDING_TYPE_LABELS,
+  VERIFICATION_LABELS,
+  type ChangeKind,
+  type FindingType,
+  type VerificationStatus,
+} from "@/shared/jurisdictions";
 
 const base =
   "inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.07em]";
@@ -49,6 +57,8 @@ const COMPLIANCE_TONE: Record<ComplianceStatus, Tone> = {
   action_needed: "alert",
   in_review: "progress",
   draft: "quiet",
+  not_assessed: "quiet",
+  archived: "quiet",
 };
 
 export function ComplianceBadge({
@@ -112,13 +122,72 @@ export function SeverityBadge({ severity, className }: { severity: Severity; cla
   );
 }
 
-export function CountryTag({ code, name }: { code: string; name: string }) {
+export function CountryTag({
+  code,
+  name,
+  subdivision,
+}: {
+  code: string;
+  name: string;
+  /** State or nation name, for countries assessed below national level. */
+  subdivision?: string | null | undefined;
+}) {
   return (
     <span className="inline-flex items-center gap-2 text-sm text-foreground">
       <span className="inline-flex h-5 w-7 shrink-0 items-center justify-center rounded-[3px] border border-border bg-secondary font-mono text-[10px] font-semibold tracking-wide text-espresso">
         {code}
       </span>
-      {name}
+      {subdivision ? (
+        <span>
+          {name}
+          <span className="text-muted-foreground"> · {subdivision}</span>
+        </span>
+      ) : (
+        name
+      )}
+    </span>
+  );
+}
+
+const FINDING_TONE: Record<FindingType, Tone> = {
+  discrepancy: "alert",
+  potential_issue: "progress",
+  needs_information: "progress",
+};
+
+/** What the rule concluded: a conflict, a possible one, or a missing fact. */
+export function FindingBadge({ type, className }: { type: FindingType; className?: string }) {
+  return <Pill tone={FINDING_TONE[type]} label={FINDING_TYPE_LABELS[type]} className={className} />;
+}
+
+const VERIFICATION_TONE: Record<VerificationStatus, Tone> = {
+  verified: "settled",
+  retrieved: "quiet",
+  illustrative: "quiet",
+  requires_verification: "progress",
+};
+
+/** How far a legal record has been checked against the official text. */
+export function VerificationBadge({
+  status,
+  className,
+}: {
+  status: VerificationStatus;
+  className?: string;
+}) {
+  return (
+    <Pill
+      tone={VERIFICATION_TONE[status]}
+      label={VERIFICATION_LABELS[status]}
+      className={className}
+    />
+  );
+}
+
+export function ChangeKindTag({ kind }: { kind: ChangeKind }) {
+  return (
+    <span className="rounded-sm border border-border bg-secondary px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.07em] text-espresso">
+      {CHANGE_KIND_LABELS[kind]}
     </span>
   );
 }

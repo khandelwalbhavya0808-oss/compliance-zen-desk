@@ -25,6 +25,10 @@ export const Route = createFileRoute("/app/contracts/upload")({
    * sent back rather than shown a form it cannot submit. The server function
    * checks the same permission again on the request itself.
    */
+  validateSearch: (search: Record<string, unknown>): { employeeId?: string } =>
+    typeof search["employeeId"] === "string" && search["employeeId"].length <= 60
+      ? { employeeId: search["employeeId"] }
+      : {},
   beforeLoad: ({ context }) => {
     if (!can(context.session.user.role, "contracts:upload")) {
       throw redirect({ to: "/app/contracts" });
@@ -61,12 +65,15 @@ interface UploadResult {
 
 function UploadContract() {
   const navigate = useNavigate();
+  const search = Route.useSearch();
   const employees = useUncontractedEmployees();
   const constraints = useUploadConstraints();
   const upload = useUploadContract();
 
-  const [employeeId, setEmployeeId] = useState("");
-  const [title, setTitle] = useState("");
+  // Coming from an employee's page preselects them, if they can take a contract.
+  const preset = employees.data?.find((option) => option.id === search.employeeId);
+  const [employeeId, setEmployeeId] = useState(preset?.id ?? "");
+  const [title, setTitle] = useState(preset ? `Employment contract — ${preset.name}` : "");
   const [contractType, setContractType] = useState("Permanent — Full time");
   const [weeklyHours, setWeeklyHours] = useState("40");
   const [termMonths, setTermMonths] = useState("");
@@ -116,7 +123,7 @@ function UploadContract() {
           back={{ to: "/app/contracts", label: "All contracts" }}
         />
 
-        <div className="max-w-3xl px-5 py-8 sm:px-8">
+        <div className="grid gap-6 px-5 py-8 sm:px-8 lg:grid-cols-[1fr_20rem]">
           <Panel title="What the pipeline did">
             <ul className="divide-y divide-border">
               <Step
@@ -186,6 +193,7 @@ function UploadContract() {
               </ActionButton>
             </div>
           </Panel>
+          <UploadGuide />
         </div>
       </>
     );
@@ -200,7 +208,7 @@ function UploadContract() {
         back={{ to: "/app/contracts", label: "All contracts" }}
       />
 
-      <div className="max-w-3xl px-5 py-8 sm:px-8">
+      <div className="grid gap-6 px-5 py-8 sm:px-8 lg:grid-cols-[1fr_20rem]">
         <AsyncSection
           query={employees}
           isEmpty={(data) => data.length === 0}
@@ -365,6 +373,7 @@ function UploadContract() {
             </form>
           )}
         </AsyncSection>
+        <UploadGuide />
       </div>
     </>
   );
@@ -379,5 +388,48 @@ function Step({ label, detail }: { label: string; detail: string }) {
         <span className="block text-xs leading-relaxed text-muted-foreground">{detail}</span>
       </span>
     </li>
+  );
+}
+
+/** Sidebar guidance, in the same main-plus-sidebar layout as the other pages. */
+function UploadGuide() {
+  return (
+    <aside className="space-y-6">
+      <Panel title="What happens next">
+        <ol className="divide-y divide-border">
+          {[
+            [
+              "Stored encrypted",
+              "The original is kept, encrypted and visible only to your organisation.",
+            ],
+            ["Read and split into clauses", "Text is extracted and each clause is classified."],
+            [
+              "Checked against the law",
+              "Every rule in force for the employee's country and state is applied.",
+            ],
+            ["Issues go to review", "Anything that needs a change appears in the review queue."],
+          ].map(([label, detail], index) => (
+            <li key={label} className="flex gap-3 px-5 py-3.5">
+              <span className="font-mono text-xs font-semibold text-terracotta">{index + 1}</span>
+              <span>
+                <span className="block text-sm font-medium text-ink">{label}</span>
+                <span className="block text-xs leading-relaxed text-muted-foreground">
+                  {detail}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      </Panel>
+
+      <Panel title="Scanned PDF?">
+        <PanelBody>
+          <InlineNote>
+            A scanned or image-only PDF has no text to read. Upload the .docx instead, or choose
+            "Paste the text".
+          </InlineNote>
+        </PanelBody>
+      </Panel>
+    </aside>
   );
 }

@@ -1,9 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
+// Secondary navigation only. The one primary action across the marketing site
+// is "Open the sample workspace" — a skeptical buyer trusts what they can poke
+// at more than a sales call. (/app is not linked here: it requires a session
+// and would just bounce a visitor to /sign-in under a misleading label.)
 const links = [
   { to: "/how-it-works", label: "How it works" },
-  { to: "/app", label: "Product tour" },
   { to: "/demo", label: "Book a demo" },
 ] as const;
 
@@ -26,20 +29,12 @@ export function SiteHeader() {
             </Link>
           ))}
         </nav>
-        <div className="flex items-center gap-3">
-          <Link
-            to="/sign-in"
-            className="hidden text-sm text-muted-foreground transition-colors hover:text-foreground sm:inline"
-          >
-            Sign in
-          </Link>
-          <Link
-            to="/demo"
-            className="rounded-md bg-espresso px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-ink"
-          >
-            Book a demo
-          </Link>
-        </div>
+        <Link
+          to="/sign-in"
+          className="rounded-md bg-terracotta px-4 py-2 text-sm font-medium text-terracotta-foreground transition-colors hover:bg-terracotta/90"
+        >
+          Open the sample workspace
+        </Link>
       </div>
     </header>
   );
@@ -62,7 +57,7 @@ export function SiteFooter() {
             title="Product"
             items={[
               { to: "/how-it-works", label: "How it works" },
-              { to: "/app", label: "Product tour" },
+              { to: "/sign-in", label: "Sample workspace" },
               { to: "/app/changes", label: "Legal changes" },
               { to: "/app/contracts", label: "Contracts" },
             ]}
@@ -78,9 +73,9 @@ export function SiteFooter() {
           <FooterCol
             title="Company"
             items={[
-              { to: "/demo", label: "Book a demo" },
               { to: "/sign-in", label: "Sign in" },
               { to: "/sign-up", label: "Create an organisation" },
+              { to: "/demo", label: "Book a demo" },
             ]}
           />
         </div>

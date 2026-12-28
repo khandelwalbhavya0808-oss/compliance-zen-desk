@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Download, FileText, FileUp, Upload } from "lucide-react";
 import { toast } from "sonner";
 
-import { PageHeader, RequirePermission } from "@/components/app-shell";
+import { PageHeader, RequirePermission, SampleTag } from "@/components/app-shell";
 import { ActionButton, TextareaInput, TextInput } from "@/components/actions";
 import {
   AsyncSection,
@@ -20,7 +20,8 @@ import {
   IssueBadge,
   MonitoringTag,
 } from "@/components/status";
-import { formatDate, formatDateTime, humanize } from "@/lib/format";
+import { formatDate, humanize } from "@/lib/format";
+import { DateTime } from "@/components/time";
 import {
   useAddContractVersion,
   useContract,
@@ -68,7 +69,14 @@ function ContractDetail() {
             : undefined
         }
         back={{ to: "/app/contracts", label: "All contracts" }}
-        actions={contract && <ComplianceBadge status={contract.complianceStatus} />}
+        actions={
+          contract && (
+            <>
+              <SampleTag sample={contract.isSample} />
+              <ComplianceBadge status={contract.complianceStatus} />
+            </>
+          )
+        }
       />
 
       <div className="px-5 py-8 sm:px-8">
@@ -152,7 +160,7 @@ function ContractDetail() {
                               </span>
                             )}
                             <span className="text-xs text-muted-foreground">
-                              {formatDateTime(entry.createdAt)}
+                              <DateTime value={entry.createdAt} />
                             </span>
                           </div>
                           <p className="mt-1 text-sm text-foreground">{entry.note ?? "—"}</p>
@@ -249,7 +257,7 @@ function ContractDetail() {
                           className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5 py-3 text-sm"
                         >
                           <span className="font-mono text-xs text-muted-foreground">
-                            {formatDateTime(entry.timestamp)}
+                            <DateTime value={entry.timestamp} />
                           </span>
                           <span className="text-foreground">{entry.action}</span>
                           <span className="text-xs text-muted-foreground">
@@ -275,10 +283,16 @@ function ContractDetail() {
                       <CountryTag
                         code={data.contract.countryCode}
                         name={data.contract.countryName}
+                        subdivision={data.contract.subdivisionName}
                       />
                       <div className="mt-1.5">
                         <MonitoringTag monitored={data.contract.monitored} />
                       </div>
+                      {data.contract.assessmentGap && (
+                        <div className="mt-3">
+                          <InlineNote>Not assessed. {data.contract.assessmentGap}</InlineNote>
+                        </div>
+                      )}
                     </div>
                     <dl className="space-y-3">
                       <DefinitionRow

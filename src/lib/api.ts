@@ -20,6 +20,7 @@ import {
 } from "@tanstack/react-query";
 
 import type { ApiError, ApiResponse } from "@/shared/api";
+import { rejectedInputFields } from "@/shared/validation";
 import {
   getDemoAccess,
   getSession,
@@ -30,6 +31,7 @@ import {
 } from "@/api/auth";
 import {
   createEmployeeFn,
+  deleteEmployeeFn,
   getCountryDirectory,
   getEmployeeFn,
   getOrganizationFn,
@@ -39,6 +41,8 @@ import {
   listAuditFn,
   listEmployeesFn,
   listEntitiesFn,
+  markEmployeeLeftFn,
+  reinstateEmployeeFn,
   updateOrganizationFn,
   updateUserRoleFn,
 } from "@/api/workspace";
@@ -70,6 +74,7 @@ import {
   markNotificationReadFn,
   setNotificationPreferenceFn,
 } from "@/api/notifications";
+import { createSampleContractFn, removeSampleDataFn } from "@/api/onboarding";
 
 export class ApiRequestError extends Error {
   readonly code: ApiError["code"];
@@ -89,7 +94,9 @@ export class ApiRequestError extends Error {
   /** Field-level messages keyed by form field name, for inline validation. */
   fieldErrors(): Record<string, string> {
     const out: Record<string, string> = {};
-    for (const field of this.fields ?? []) out[field.path] = field.message;
+    // Keep the first problem per field: validators report in rule order, so the
+    // most basic one (e.g. "too short") comes before stricter follow-ups.
+    for (const field of this.fields ?? []) out[field.path] ??= field.message;
     return out;
   }
 }
@@ -97,6 +104,34 @@ export class ApiRequestError extends Error {
 export function unwrap<T>(response: ApiResponse<T>): T {
   if (response.ok) return response.data;
   throw new ApiRequestError(response.error);
+}
+
+/**
+ * Input validators run before a server function's handler, so a rejected input
+ * never reaches the envelope: it arrives as a thrown error carrying the zod
+ * issue list. This turns it into the same `validation_failed` error the handler
+ * would have produced, with field messages for the form.
+ */
+function validationError(error: unknown): ApiRequestError | undefined {
+  const fields = rejectedInputFields(error);
+  if (!fields) return undefined;
+  return new ApiRequestError({
+    code: "validation_failed",
+    status: 422,
+    message: "Some fields need attention.",
+    fields,
+  });
+}
+
+/** Calls a server function and unwraps its envelope, normalising rejected input. */
+export async function call<T>(request: Promise<ApiResponse<T>>): Promise<T> {
+  let response: ApiResponse<T>;
+  try {
+    response = await request;
+  } catch (error) {
+    throw validationError(error) ?? error;
+  }
+  return unwrap(response);
 }
 
 export const queryKeys = {
@@ -145,6 +180,7 @@ const WORKSPACE_KEYS = [
   "notifications",
   "monitoring",
   "session",
+  "uncontracted-employees",
 ];
 
 export function useInvalidateWorkspace() {
@@ -160,13 +196,13 @@ export function useInvalidateWorkspace() {
 
 export const sessionQueryOptions = () => ({
   queryKey: queryKeys.session,
-  queryFn: async () => unwrap(await getSession()),
+  queryFn: async () => call(getSession()),
   staleTime: 30_000,
 });
 
 export const demoAccessQueryOptions = () => ({
   queryKey: queryKeys.demoAccess,
-  queryFn: async () => unwrap(await getDemoAccess()),
+  queryFn: async () => call(getDemoAccess()),
   staleTime: Infinity,
 });
 
@@ -182,8 +218,7 @@ export function useSignIn(
   options?: UseMutationOptions<unknown, ApiRequestError, { email: string; password: string }>,
 ) {
   return useMutation({
-    mutationFn: async (data: { email: string; password: string }) =>
-      unwrap(await signInFn({ data })),
+    mutationFn: async (data: { email: string; password: string }) => call(signInFn({ data })),
     ...options,
   });
 }
@@ -201,59 +236,64 @@ export function useSignUp(
       name: string;
       email: string;
       password: string;
-    }) => unwrap(await signUpFn({ data })),
+    }) => call(signUpFn({ data })),
     ...options,
   });
 }
 
 export function useMagicLink() {
   return useMutation({
-    mutationFn: async (data: { email: string }) => unwrap(await requestMagicLinkFn({ data })),
+    mutationFn: async (data: { email: string }) => call(requestMagicLinkFn({ data })),
   });
 }
 
 export function useSignOut(options?: UseMutationOptions<unknown, ApiRequestError, void>) {
-  return useMutation({ mutationFn: async () => unwrap(await signOutFn()), ...options });
+  return useMutation({ mutationFn: async () => call(signOutFn()), ...options });
 }
 
 /* ------------------------------------------------------------- workspace --- */
 
 export const overviewQueryOptions = () => ({
   queryKey: queryKeys.overview,
-  queryFn: async () => unwrap(await getOverview()),
+  queryFn: async () => call(getOverview()),
 });
 
 export const organizationQueryOptions = () => ({
   queryKey: queryKeys.organization,
-  queryFn: async () => unwrap(await getOrganizationFn()),
+  queryFn: async () => call(getOrganizationFn()),
 });
 
 export const teamQueryOptions = () => ({
   queryKey: queryKeys.team,
-  queryFn: async () => unwrap(await getTeam()),
+  queryFn: async () => call(getTeam()),
 });
 
 export const countryDirectoryQueryOptions = () => ({
   queryKey: queryKeys.countries,
-  queryFn: async () => unwrap(await getCountryDirectory()),
+  queryFn: async () => call(getCountryDirectory()),
   staleTime: 5 * 60_000,
 });
 
 export const entitiesQueryOptions = () => ({
   queryKey: queryKeys.entities,
-  queryFn: async () => unwrap(await listEntitiesFn()),
+  queryFn: async () => call(listEntitiesFn()),
 });
 
-export type EmployeeFilters = { search?: string; countryCode?: string };
+export type EmployeeFilters = {
+  search?: string;
+  countryCode?: string;
+  subdivisionCode?: string;
+  includeLeft?: boolean;
+};
 
 export const employeesQueryOptions = (filters: EmployeeFilters = {}) => ({
   queryKey: queryKeys.employees(filters),
-  queryFn: async () => unwrap(await listEmployeesFn({ data: filters })),
+  queryFn: async () => call(listEmployeesFn({ data: filters })),
 });
 
 export const employeeQueryOptions = (employeeId: string) => ({
   queryKey: queryKeys.employee(employeeId),
-  queryFn: async () => unwrap(await getEmployeeFn({ data: { employeeId } })),
+  queryFn: async () => call(getEmployeeFn({ data: { employeeId } })),
 });
 
 export type AuditFilters = {
@@ -265,7 +305,7 @@ export type AuditFilters = {
 
 export const auditQueryOptions = (filters: AuditFilters = {}) => ({
   queryKey: queryKeys.audit(filters),
-  queryFn: async () => unwrap(await listAuditFn({ data: filters })),
+  queryFn: async () => call(listAuditFn({ data: filters })),
 });
 
 export function useOverview() {
@@ -300,10 +340,54 @@ export function useCreateEmployee() {
       name: string;
       jobTitle: string;
       countryCode: string;
+      subdivisionCode: string | null;
       entityId: string | null;
       employmentType: "permanent" | "fixed_term" | "part_time" | "contractor";
       startDate: string | null;
-    }) => unwrap(await createEmployeeFn({ data })),
+    }) => call(createEmployeeFn({ data })),
+    onSuccess: invalidate,
+  });
+}
+
+export function useMarkEmployeeLeft() {
+  const invalidate = useInvalidateWorkspace();
+  return useMutation({
+    mutationFn: async (data: { employeeId: string; leftOn: string; reason?: string }) =>
+      call(markEmployeeLeftFn({ data })),
+    onSuccess: invalidate,
+  });
+}
+
+export function useReinstateEmployee() {
+  const invalidate = useInvalidateWorkspace();
+  return useMutation({
+    mutationFn: async (data: { employeeId: string }) => call(reinstateEmployeeFn({ data })),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteEmployee() {
+  const invalidate = useInvalidateWorkspace();
+  return useMutation({
+    mutationFn: async (data: { employeeId: string; confirmName: string; reason?: string }) =>
+      call(deleteEmployeeFn({ data })),
+    onSuccess: invalidate,
+  });
+}
+
+/** Guided first run: one sample UK employee and contract, run through the real pipeline. */
+export function useCreateSampleContract() {
+  const invalidate = useInvalidateWorkspace();
+  return useMutation({
+    mutationFn: async () => call(createSampleContractFn()),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRemoveSampleData() {
+  const invalidate = useInvalidateWorkspace();
+  return useMutation({
+    mutationFn: async () => call(removeSampleDataFn()),
     onSuccess: invalidate,
   });
 }
@@ -312,7 +396,7 @@ export function useUpdateOrganization() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (data: { name?: string; headquarters?: string }) =>
-      unwrap(await updateOrganizationFn({ data })),
+      call(updateOrganizationFn({ data })),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.organization });
       void queryClient.invalidateQueries({ queryKey: queryKeys.session });
@@ -324,7 +408,7 @@ export function useInviteUser() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (data: { name: string; email: string; role: string }) =>
-      unwrap(await inviteUserFn({ data: data as never })),
+      call(inviteUserFn({ data: data as never })),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.team }),
   });
 }
@@ -333,7 +417,7 @@ export function useUpdateUserRole() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (data: { userId: string; role: string }) =>
-      unwrap(await updateUserRoleFn({ data: data as never })),
+      call(updateUserRoleFn({ data: data as never })),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.team }),
   });
 }
@@ -343,28 +427,28 @@ export function useUpdateUserRole() {
 export type ContractFilters = {
   search?: string;
   countryCode?: string;
-  status?: "compliant" | "action_needed" | "in_review" | "draft";
+  status?: "compliant" | "action_needed" | "in_review" | "draft" | "not_assessed" | "archived";
   employeeId?: string;
 };
 
 export const contractsQueryOptions = (filters: ContractFilters = {}) => ({
   queryKey: queryKeys.contracts(filters),
-  queryFn: async () => unwrap(await listContractsFn({ data: filters })),
+  queryFn: async () => call(listContractsFn({ data: filters })),
 });
 
 export const contractQueryOptions = (contractId: string) => ({
   queryKey: queryKeys.contract(contractId),
-  queryFn: async () => unwrap(await getContractFn({ data: { contractId } })),
+  queryFn: async () => call(getContractFn({ data: { contractId } })),
 });
 
 export const uncontractedEmployeesQueryOptions = () => ({
   queryKey: queryKeys.uncontracted,
-  queryFn: async () => unwrap(await listUncontractedEmployeesFn()),
+  queryFn: async () => call(listUncontractedEmployeesFn()),
 });
 
 export const uploadConstraintsQueryOptions = () => ({
   queryKey: queryKeys.uploadConstraints,
-  queryFn: async () => unwrap(await getUploadConstraints()),
+  queryFn: async () => call(getUploadConstraints()),
   staleTime: 5 * 60_000,
 });
 
@@ -384,7 +468,7 @@ export function useUploadConstraints() {
 export function useContractVersion(versionId: string | undefined) {
   return useQuery({
     queryKey: queryKeys.contractVersion(versionId ?? "none"),
-    queryFn: async () => unwrap(await getVersionFn({ data: { versionId: versionId ?? "" } })),
+    queryFn: async () => call(getVersionFn({ data: { versionId: versionId ?? "" } })),
     enabled: Boolean(versionId),
   });
 }
@@ -392,7 +476,7 @@ export function useContractVersion(versionId: string | undefined) {
 export function useUploadContract() {
   const invalidate = useInvalidateWorkspace();
   return useMutation({
-    mutationFn: async (form: FormData) => unwrap(await uploadContractFn({ data: form })),
+    mutationFn: async (form: FormData) => call(uploadContractFn({ data: form })),
     onSuccess: invalidate,
   });
 }
@@ -400,7 +484,7 @@ export function useUploadContract() {
 export function useAddContractVersion() {
   const invalidate = useInvalidateWorkspace();
   return useMutation({
-    mutationFn: async (form: FormData) => unwrap(await addContractVersionFn({ data: form })),
+    mutationFn: async (form: FormData) => call(addContractVersionFn({ data: form })),
     onSuccess: invalidate,
   });
 }
@@ -409,7 +493,7 @@ export function useAddContractVersion() {
 export function useDownloadDocument() {
   return useMutation({
     mutationFn: async (documentId: string) => {
-      const file = unwrap(await downloadDocumentFn({ data: { documentId } }));
+      const file = await call(downloadDocumentFn({ data: { documentId } }));
       const binary = atob(file.base64);
       const bytes = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
@@ -445,27 +529,27 @@ export type IssueFilters = {
 
 export const changesQueryOptions = (filters: ChangeFilters = {}) => ({
   queryKey: queryKeys.changes(filters),
-  queryFn: async () => unwrap(await listChangesFn({ data: filters })),
+  queryFn: async () => call(listChangesFn({ data: filters })),
 });
 
 export const changeQueryOptions = (changeId: string) => ({
   queryKey: queryKeys.change(changeId),
-  queryFn: async () => unwrap(await getChangeFn({ data: { changeId } })),
+  queryFn: async () => call(getChangeFn({ data: { changeId } })),
 });
 
 export const issuesQueryOptions = (filters: IssueFilters = {}) => ({
   queryKey: queryKeys.issues(filters),
-  queryFn: async () => unwrap(await listIssuesFn({ data: filters as never })),
+  queryFn: async () => call(listIssuesFn({ data: filters as never })),
 });
 
 export const issueQueryOptions = (issueId: string) => ({
   queryKey: queryKeys.issue(issueId),
-  queryFn: async () => unwrap(await getIssueFn({ data: { issueId } })),
+  queryFn: async () => call(getIssueFn({ data: { issueId } })),
 });
 
 export const monitoringQueryOptions = () => ({
   queryKey: queryKeys.monitoring,
-  queryFn: async () => unwrap(await getMonitoringStatusFn()),
+  queryFn: async () => call(getMonitoringStatusFn()),
 });
 
 export function useChanges(filters: ChangeFilters = {}) {
@@ -487,7 +571,7 @@ export function useMonitoringStatus() {
 export function useRunMonitoring() {
   const invalidate = useInvalidateWorkspace();
   return useMutation({
-    mutationFn: async () => unwrap(await runMonitoringFn({ data: {} })),
+    mutationFn: async () => call(runMonitoringFn({ data: {} })),
     onSuccess: invalidate,
   });
 }
@@ -495,7 +579,7 @@ export function useRunMonitoring() {
 export function useAnalyzeIssue() {
   const invalidate = useInvalidateWorkspace();
   return useMutation({
-    mutationFn: async (issueId: string) => unwrap(await analyzeIssueFn({ data: { issueId } })),
+    mutationFn: async (issueId: string) => call(analyzeIssueFn({ data: { issueId } })),
     onSuccess: invalidate,
   });
 }
@@ -503,7 +587,7 @@ export function useAnalyzeIssue() {
 export function useOpenReview() {
   const invalidate = useInvalidateWorkspace();
   return useMutation({
-    mutationFn: async (issueId: string) => unwrap(await openReviewFn({ data: { issueId } })),
+    mutationFn: async (issueId: string) => call(openReviewFn({ data: { issueId } })),
     onSuccess: invalidate,
   });
 }
@@ -516,7 +600,7 @@ export function useSubmitReview() {
       decision: "approved" | "rejected" | "changes_requested";
       comment?: string;
       editedText?: string;
-    }) => unwrap(await submitReviewFn({ data })),
+    }) => call(submitReviewFn({ data })),
     onSuccess: invalidate,
   });
 }
@@ -524,8 +608,7 @@ export function useSubmitReview() {
 export function useDismissIssue() {
   const invalidate = useInvalidateWorkspace();
   return useMutation({
-    mutationFn: async (data: { issueId: string; reason: string }) =>
-      unwrap(await dismissIssueFn({ data })),
+    mutationFn: async (data: { issueId: string; reason: string }) => call(dismissIssueFn({ data })),
     onSuccess: invalidate,
   });
 }
@@ -536,12 +619,12 @@ export type NotificationFilters = { unreadOnly?: boolean; limit?: number };
 
 export const notificationsQueryOptions = (filters: NotificationFilters = {}) => ({
   queryKey: queryKeys.notifications(filters),
-  queryFn: async () => unwrap(await listNotificationsFn({ data: filters })),
+  queryFn: async () => call(listNotificationsFn({ data: filters })),
 });
 
 export const notificationSettingsQueryOptions = () => ({
   queryKey: queryKeys.notificationSettings,
-  queryFn: async () => unwrap(await getNotificationSettingsFn()),
+  queryFn: async () => call(getNotificationSettingsFn()),
 });
 
 export function useNotifications(filters: NotificationFilters = {}) {
@@ -556,7 +639,7 @@ export function useMarkNotificationRead() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (notificationId?: string) =>
-      unwrap(await markNotificationReadFn({ data: notificationId ? { notificationId } : {} })),
+      call(markNotificationReadFn({ data: notificationId ? { notificationId } : {} })),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["notifications"] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.session });
@@ -568,7 +651,7 @@ export function useSetNotificationPreference() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (data: { type: string; emailEnabled?: boolean; inAppEnabled?: boolean }) =>
-      unwrap(await setNotificationPreferenceFn({ data: data as never })),
+      call(setNotificationPreferenceFn({ data: data as never })),
     onSuccess: () =>
       void queryClient.invalidateQueries({ queryKey: queryKeys.notificationSettings }),
   });

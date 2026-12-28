@@ -16,6 +16,7 @@ export const PERMISSIONS = [
   "users:update_role",
   "employees:read",
   "employees:write",
+  "employees:delete",
   "contracts:read",
   "contracts:upload",
   "contracts:update",
@@ -65,7 +66,14 @@ const HR: Permission[] = [
 
 const LEGAL: Permission[] = [...HR, "reviews:approve", "issues:dismiss"];
 
-const ADMIN: Permission[] = [...LEGAL, "organization:update", "users:invite", "users:update_role"];
+const ADMIN: Permission[] = [
+  ...LEGAL,
+  "organization:update",
+  "users:invite",
+  "users:update_role",
+  // Permanent deletion erases contract history, so it sits above HR and Legal.
+  "employees:delete",
+];
 
 const OWNER: Permission[] = [...ADMIN];
 

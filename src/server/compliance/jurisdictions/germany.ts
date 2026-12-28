@@ -6,6 +6,7 @@
  * statement of the dismissal-challenge procedure under the Nachweisgesetz.
  */
 import { mentions, sentenceContaining, type JurisdictionPack, type RegulationRule } from "../rules";
+import { germanyOfficialSources } from "./european-registries";
 
 const TIME_RECORDING_TERMS = [
   "time-recording",
@@ -112,12 +113,16 @@ export const germanyPack: JurisdictionPack = {
   rulePackVersion: "de-2026.09",
   rules: [timeRecording, dismissalProcedure],
   sources: [
+    ...germanyOfficialSources,
     {
       key: "de-bgbl",
       sourceName: "Bundesgesetzblatt Teil I",
       sourceUrl: "https://www.recht.bund.de/bgbl/1",
       sourceType: "official_gazette",
       connector: "static_feed",
+      language: "de",
+      accessNotes:
+        "Bundled sample feed for the demonstration workflow. Its entries are illustrative and were not retrieved from this site; the official sources for this country are registered separately.",
       entries: [
         {
           externalId: "bgbl-2026-arbzg-amendment",

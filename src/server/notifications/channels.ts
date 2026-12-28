@@ -32,8 +32,8 @@ export interface NotificationChannel {
 
 export const inAppChannel: NotificationChannel = {
   name: "in_app",
-  deliver(message) {
-    getDb().run(
+  async deliver(message) {
+    await getDb().run(
       `INSERT INTO notifications
          (id, organization_id, user_id, type, title, body, entity_type, entity_id, severity, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -106,7 +106,7 @@ export const emailChannel: NotificationChannel = {
       .filter(Boolean)
       .join("\n");
 
-    getDb().run(
+    await getDb().run(
       `INSERT INTO email_outbox (id, organization_id, to_email, subject, body_text, status, provider, created_at)
        VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)`,
       [
@@ -122,12 +122,12 @@ export const emailChannel: NotificationChannel = {
 
     try {
       await transport.send({ to: message.toEmail, subject, text });
-      getDb().run("UPDATE email_outbox SET status = 'sent', sent_at = ? WHERE id = ?", [
+      await getDb().run("UPDATE email_outbox SET status = 'sent', sent_at = ? WHERE id = ?", [
         new Date().toISOString(),
         id,
       ]);
     } catch (error) {
-      getDb().run("UPDATE email_outbox SET status = 'failed', error = ? WHERE id = ?", [
+      await getDb().run("UPDATE email_outbox SET status = 'failed', error = ? WHERE id = ?", [
         error instanceof Error ? error.message.slice(0, 200) : "unknown transport error",
         id,
       ]);

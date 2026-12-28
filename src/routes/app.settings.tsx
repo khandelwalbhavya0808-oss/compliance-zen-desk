@@ -13,7 +13,8 @@ import {
   PanelBody,
 } from "@/components/panels";
 import { CountryTag, InlineNote, MonitoringTag, RoleTag } from "@/components/status";
-import { formatDate, relativeTime } from "@/lib/format";
+import { formatDate } from "@/lib/format";
+import { RelativeTime } from "@/components/time";
 import {
   useInviteUser,
   useNotificationSettings,
@@ -263,9 +264,13 @@ function TeamTab() {
                   </span>
                   <span className="flex items-center gap-4">
                     <span className="text-xs text-muted-foreground">
-                      {member.status === "invited"
-                        ? "Invited"
-                        : `Active ${relativeTime(member.lastActiveAt)}`}
+                      {member.status === "invited" ? (
+                        "Invited"
+                      ) : (
+                        <>
+                          Active <RelativeTime value={member.lastActiveAt} />
+                        </>
+                      )}
                     </span>
                     {canManage ? (
                       <select
@@ -508,7 +513,7 @@ function NotificationsTab() {
                         {entry.status}
                       </span>
                       <span className="block text-muted-foreground">
-                        via {entry.provider} · {relativeTime(entry.createdAt)}
+                        via {entry.provider} · <RelativeTime value={entry.createdAt} />
                       </span>
                     </span>
                   </li>

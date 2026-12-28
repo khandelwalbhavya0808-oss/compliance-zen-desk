@@ -36,11 +36,13 @@ function slugify(name: string): string {
   return base || "organisation";
 }
 
-function uniqueSlug(name: string): string {
+async function uniqueSlug(name: string): Promise<string> {
   const base = slugify(name);
   let candidate = base;
   let counter = 2;
-  while (getDb().get<{ id: string }>("SELECT id FROM organizations WHERE slug = ?", [candidate])) {
+  while (
+    await getDb().get<{ id: string }>("SELECT id FROM organizations WHERE slug = ?", [candidate])
+  ) {
     candidate = `${base}-${counter}`;
     counter += 1;
   }
@@ -57,8 +59,8 @@ interface UserRow {
   status: string;
 }
 
-function findUserByEmail(email: string): UserRow | undefined {
-  return getDb().get<UserRow>(
+async function findUserByEmail(email: string): Promise<UserRow | undefined> {
+  return await getDb().get<UserRow>(
     "SELECT id, organization_id, name, email, role, password_hash, status FROM users WHERE email = ?",
     [email],
   );
@@ -86,7 +88,7 @@ export async function signUp(input: SignUpInput): Promise<SessionUser> {
   const email = normalizeEmail(input.email);
   enforceRateLimit(RATE_LIMITS.signUp, currentIpHash() ?? "anonymous");
 
-  if (findUserByEmail(email)) {
+  if (await findUserByEmail(email)) {
     throw new AppError("conflict", "An account already exists for that email address.", {
       fields: [{ path: "email", message: "Already registered" }],
     });
@@ -98,30 +100,30 @@ export async function signUp(input: SignUpInput): Promise<SessionUser> {
   const now = new Date().toISOString();
   const passwordHash = await hashPassword(input.password);
 
-  db.transaction(() => {
-    db.run(
+  await db.transaction(async () => {
+    await db.run(
       `INSERT INTO organizations (id, name, slug, headquarters, plan, is_demo, created_at, updated_at)
        VALUES (?, ?, ?, ?, 'trial', 0, ?, ?)`,
       [
         organizationId,
         input.organizationName,
-        uniqueSlug(input.organizationName),
+        await uniqueSlug(input.organizationName),
         input.headquarters ?? null,
         now,
         now,
       ],
     );
-    db.run(
+    await db.run(
       `INSERT INTO users (id, organization_id, name, email, role, password_hash, status, last_active_at, created_at, updated_at)
        VALUES (?, ?, ?, ?, 'owner', ?, 'active', ?, ?, ?)`,
       [userId, organizationId, input.name, email, passwordHash, now, now, now],
     );
   });
 
-  defaultPreferences(organizationId, userId);
-  createSession(userId, organizationId);
+  await defaultPreferences(organizationId, userId);
+  await createSession(userId, organizationId);
 
-  recordAudit({
+  await recordAudit({
     organizationId,
     userId,
     actorLabel: input.name,
@@ -146,7 +148,7 @@ export async function signIn(emailInput: string, password: string): Promise<Sess
   const email = normalizeEmail(emailInput);
   enforceRateLimit(RATE_LIMITS.signIn, `${currentIpHash() ?? "anonymous"}:${email}`);
 
-  const user = findUserByEmail(email);
+  const user = await findUserByEmail(email);
   // Always do the hashing work, so a missing account and a wrong password take
   // the same time and return the same message.
   const valid = await verifyPassword(password, user?.password_hash ?? null);
@@ -156,13 +158,13 @@ export async function signIn(emailInput: string, password: string): Promise<Sess
   }
 
   const now = new Date().toISOString();
-  getDb().run(
+  await getDb().run(
     "UPDATE users SET status = 'active', last_active_at = ?, updated_at = ? WHERE id = ?",
     [now, now, user.id],
   );
-  createSession(user.id, user.organization_id);
+  await createSession(user.id, user.organization_id);
 
-  recordAudit({
+  await recordAudit({
     organizationId: user.organization_id,
     userId: user.id,
     actorLabel: user.name,
@@ -190,7 +192,7 @@ export async function requestMagicLink(
   const email = normalizeEmail(emailInput);
   enforceRateLimit(RATE_LIMITS.magicLink, `${currentIpHash() ?? "anonymous"}:${email}`);
 
-  const user = findUserByEmail(email);
+  const user = await findUserByEmail(email);
   if (!user) {
     // Silent success: the caller cannot tell whether the address exists.
     logger.info("auth.magic_link_unknown_address");
@@ -199,7 +201,7 @@ export async function requestMagicLink(
 
   const token = randomBytes(32).toString("base64url");
   const now = new Date();
-  getDb().run(
+  await getDb().run(
     `INSERT INTO auth_tokens (id, user_id, purpose, token_hash, expires_at, created_at)
      VALUES (?, ?, 'magic_link', ?, ?, ?)`,
     [
@@ -229,9 +231,9 @@ export async function requestMagicLink(
   return env.isProduction ? { emailQueued } : { emailQueued, devLink: link };
 }
 
-export function consumeMagicLink(token: string): SessionUser {
+export async function consumeMagicLink(token: string): Promise<SessionUser> {
   const tokenHash = createHash("sha256").update(token).digest("hex");
-  const row = getDb().get<{
+  const row = await getDb().get<{
     id: string;
     user_id: string;
     expires_at: string;
@@ -254,21 +256,21 @@ export function consumeMagicLink(token: string): SessionUser {
   if (row.consumed_at) throw invalid;
   if (new Date(row.expires_at).getTime() <= Date.now()) throw invalid;
 
-  const user = getDb().get<UserRow>(
+  const user = await getDb().get<UserRow>(
     "SELECT id, organization_id, name, email, role, password_hash, status FROM users WHERE id = ?",
     [row.user_id],
   );
   if (!user || user.status === "suspended") throw invalid;
 
   const now = new Date().toISOString();
-  getDb().run("UPDATE auth_tokens SET consumed_at = ? WHERE id = ?", [now, row.id]);
-  getDb().run(
+  await getDb().run("UPDATE auth_tokens SET consumed_at = ? WHERE id = ?", [now, row.id]);
+  await getDb().run(
     "UPDATE users SET status = 'active', last_active_at = ?, updated_at = ? WHERE id = ?",
     [now, now, user.id],
   );
-  createSession(user.id, user.organization_id);
+  await createSession(user.id, user.organization_id);
 
-  recordAudit({
+  await recordAudit({
     organizationId: user.organization_id,
     userId: user.id,
     actorLabel: user.name,
@@ -283,9 +285,9 @@ export function consumeMagicLink(token: string): SessionUser {
   return toSessionUser(user);
 }
 
-export function signOut(user: SessionUser | undefined): void {
+export async function signOut(user: SessionUser | undefined): Promise<void> {
   if (user) {
-    recordAudit({
+    await recordAudit({
       organizationId: user.organizationId,
       userId: user.id,
       actorLabel: user.name,
@@ -297,12 +299,12 @@ export function signOut(user: SessionUser | undefined): void {
       ipHash: currentIpHash(),
     });
   }
-  revokeCurrentSession();
+  await revokeCurrentSession();
 }
 
 export async function setPassword(userId: string, password: string): Promise<void> {
   const hash = await hashPassword(password);
-  getDb().run(
+  await getDb().run(
     "UPDATE users SET password_hash = ?, status = 'active', updated_at = ? WHERE id = ?",
     [hash, new Date().toISOString(), userId],
   );
