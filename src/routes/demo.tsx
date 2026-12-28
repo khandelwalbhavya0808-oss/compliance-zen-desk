@@ -7,7 +7,7 @@ import { SiteLayout } from "@/components/site-chrome";
 import { ActionButton, TextInput, TextareaInput } from "@/components/actions";
 import { FormNotice } from "@/components/panels";
 import { requestDemoFn } from "@/api/public";
-import { ApiRequestError, unwrap } from "@/lib/api";
+import { ApiRequestError, call } from "@/lib/api";
 
 export const Route = createFileRoute("/demo")({
   head: () => ({
@@ -44,7 +44,7 @@ function DemoPage() {
       email: string;
       company: string;
       countries?: string;
-    }) => unwrap(await requestDemoFn({ data })),
+    }) => call(requestDemoFn({ data })),
   });
 
   const fieldErrors = request.error instanceof ApiRequestError ? request.error.fieldErrors() : {};
