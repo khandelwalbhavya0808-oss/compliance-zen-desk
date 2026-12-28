@@ -24,7 +24,6 @@ vi.mock("@tanstack/react-start/server", async (importOriginal) => ({
 import { ensureBootstrapped } from "@/server/bootstrap";
 import { signUp } from "@/server/auth/service";
 import { getDb } from "@/server/db/driver";
-import { recordVerifiedProvisions } from "@/server/compliance/monitor";
 import { JURISDICTION_PACKS, getRule } from "@/server/compliance/registry";
 import {
   readDaysPerWeek,
@@ -148,6 +147,37 @@ describe("hard UK contract — clause scorecard", () => {
     expect(finding?.affectedText).not.toMatch(/misconduct|12\.4|12\.1/);
   });
 
+  /*
+   * KNOWN GAP — tracked here, not fixed. Clause 12.2 (two weeks' notice) is a
+   * second, independent breach once the employee has three or more complete
+   * years of service (the statutory minimum is then one week per year). The
+   * notice rule reports only the shortest employer notice in a clause, and the
+   * product opens one issue per provision per contract, so 12.3's three days
+   * mask 12.2 completely: nothing in the finding mentions it.
+   *
+   * When the rule learns to report every breaching sentence, this test fails on
+   * purpose. Update it to assert that 12.2 is reported too.
+   */
+  it("KNOWN GAP: 12.2's two-week breach is masked by 12.3 after three years' service", () => {
+    const article = sectionOf(sections, "ARTICLE 12 ");
+    // Fixed in the past, so the service is at least five years whenever this runs.
+    const longService = { ...contextFor(FIXTURE), startDate: "2021-09-01" };
+    const notice = rule(NOTICE_KEY);
+
+    // 12.2 on its own is a breach: the trap is real.
+    const clause122 = article.body.split("\n").find((line) => line.startsWith("12.2 "));
+    expect(clause122).toMatch(/two \(2\) weeks' written notice/);
+    const alone = notice.evaluate({ ...article, body: clause122 ?? "" }, longService);
+    expect(alone?.findingType).toBe("discrepancy");
+    expect(alone?.affectedText).toMatch(/^12\.2 /);
+
+    // In the full clause only 12.3 is reported; 12.2 is never mentioned.
+    const finding = notice.evaluate(article, longService);
+    expect(finding?.findingType).toBe("discrepancy");
+    expect(finding?.affectedText).toMatch(/^12\.3 /);
+    expect(`${finding?.affectedText} ${finding?.explanation}`).not.toMatch(/12\.2|two \(2\) weeks/);
+  });
+
   it("Article 15: the non-compete raises nothing for a GB employee", () => {
     const article = sectionOf(sections, "ARTICLE 15 ");
     expect(article.category).toBe("non_compete");
@@ -249,8 +279,26 @@ describe("hard UK contract — uploaded through the pipeline", () => {
     });
     organizationId = user.organizationId;
     userId = user.id;
-    // A fresh deployment has no UK provisions until they are recorded.
-    await recordVerifiedProvisions("GB");
+    // No recordVerifiedProvisions and no monitoring pass: the bootstrap alone
+    // must have put the UK provisions on file.
+  });
+
+  it("is assessable on day one: the bootstrap records the verified provisions without a source check", async () => {
+    const db = getDb();
+    const baselines = await db.all<{ rule_key: string }>(
+      "SELECT DISTINCT rule_key FROM regulatory_changes WHERE change_kind = 'baseline' AND country_code = 'GB'",
+    );
+    expect(baselines.map((row) => row.rule_key).sort()).toEqual([LEAVE_KEY, NOTICE_KEY].sort());
+    // Recorded, not checked: no run, no source check, no source marked as checked.
+    expect((await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM monitoring_runs"))?.n).toBe(0);
+    expect((await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM source_checks"))?.n).toBe(0);
+    expect(
+      (
+        await db.get<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM regulatory_sources WHERE last_checked_at IS NOT NULL",
+        )
+      )?.n,
+    ).toBe(0);
   });
 
   it("opens the leave issue on Article 7 and the notice issue on 12.3, and nothing else", async () => {

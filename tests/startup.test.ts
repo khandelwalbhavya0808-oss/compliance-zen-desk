@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { enforceStartupConfig } from "@/server/bootstrap";
+import { checkConfigAtProcessStart } from "@/server/core/startup-config";
 
 describe("enforceStartupConfig", () => {
   it("throws in production, naming every problem", () => {
@@ -50,5 +51,48 @@ describe("production bootstrap", () => {
     );
     // Still refused on the next request: nothing is ever served unsafely.
     await expect(ensureBootstrapped()).rejects.toThrow(/APP_SECRET is not set/);
+  });
+});
+
+describe("checkConfigAtProcessStart", () => {
+  const saved = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...saved };
+    vi.resetModules();
+  });
+
+  it("does nothing outside production, whatever the config", () => {
+    const exit = vi.fn();
+    checkConfigAtProcessStart(exit, false);
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it("exits the process in production when the config is unsafe", async () => {
+    process.env["NODE_ENV"] = "production";
+    delete process.env["APP_SECRET"];
+    process.env["DATABASE_URL"] = "postgres://user:pw@127.0.0.1:1/unreachable";
+    process.env["SUPABASE_URL"] = "https://project.supabase.co";
+    process.env["SUPABASE_SERVICE_ROLE_KEY"] = "service-role-key";
+    vi.resetModules();
+
+    const { checkConfigAtProcessStart: check } = await import("@/server/core/startup-config");
+    const exit = vi.fn();
+    check(exit);
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it("lets a complete production config start", async () => {
+    process.env["NODE_ENV"] = "production";
+    process.env["APP_SECRET"] = "a-real-secret-that-is-not-the-development-fallback";
+    process.env["DATABASE_URL"] = "postgres://user:pw@127.0.0.1:1/unreachable";
+    process.env["SUPABASE_URL"] = "https://project.supabase.co";
+    process.env["SUPABASE_SERVICE_ROLE_KEY"] = "service-role-key";
+    vi.resetModules();
+
+    const { checkConfigAtProcessStart: check } = await import("@/server/core/startup-config");
+    const exit = vi.fn();
+    check(exit);
+    expect(exit).not.toHaveBeenCalled();
   });
 });
