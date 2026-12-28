@@ -18,8 +18,14 @@ import { notify } from "../notifications/dispatcher";
 import { recordAudit } from "../domain/audit";
 import { SYSTEM_ACTOR } from "../auth/context";
 import { getRule } from "./registry";
-import { readDaysPerWeek, ruleCovers, type ClauseInput, type ContractContext } from "./rules";
-import { requiresSubdivision } from "@/shared/jurisdictions";
+import {
+  readDaysPerWeek,
+  ruleCovers,
+  type ClauseInput,
+  type ContractContext,
+  type Finding,
+} from "./rules";
+import { requiresSubdivision, type FindingType } from "@/shared/jurisdictions";
 import type { ClauseCategory } from "@/shared/types";
 
 interface ChangeRow {
@@ -111,6 +117,18 @@ async function versionText(versionId: string): Promise<string> {
  * holiday clause and a sick-leave clause are both "leave", and only one of them
  * is the one a sick-pay regulation reaches.
  */
+/**
+ * How decisive a finding is. When several clauses answer the same rule, the most
+ * decisive one is reported: a clause the rule could not read ("information
+ * needed") must not hide a clear breach in a later clause.
+ */
+const FINDING_STRENGTH: Record<FindingType, number> = {
+  discrepancy: 3,
+  potential_issue: 2,
+  needs_information: 1,
+};
+const strength = (finding: Finding) => FINDING_STRENGTH[finding.findingType ?? "discrepancy"];
+
 async function candidateClauses(
   versionId: string,
   categories: ClauseCategory[],
@@ -222,12 +240,14 @@ export async function assessChange(changeId: string): Promise<AssessmentResult> 
         body: candidateSection.body,
       };
       const candidateFinding = rule.evaluate(candidateClause, context);
-      if (candidateFinding) {
+      if (!candidateFinding) continue;
+      // Earlier clauses win ties; a later clause replaces one only with a stronger finding.
+      if (!finding || strength(candidateFinding) > strength(finding)) {
         section = candidateSection;
         clause = candidateClause;
         finding = candidateFinding;
-        break;
       }
+      if (strength(finding) === FINDING_STRENGTH.discrepancy) break;
     }
 
     if (!section || !clause || !finding) continue;
