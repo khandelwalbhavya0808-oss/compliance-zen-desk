@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Download, FileText, FileUp, Upload } from "lucide-react";
 import { toast } from "sonner";
 
-import { PageHeader, RequirePermission } from "@/components/app-shell";
+import { PageHeader, RequirePermission, SampleTag } from "@/components/app-shell";
 import { ActionButton, TextareaInput, TextInput } from "@/components/actions";
 import {
   AsyncSection,
@@ -69,7 +69,14 @@ function ContractDetail() {
             : undefined
         }
         back={{ to: "/app/contracts", label: "All contracts" }}
-        actions={contract && <ComplianceBadge status={contract.complianceStatus} />}
+        actions={
+          contract && (
+            <>
+              <SampleTag sample={contract.isSample} />
+              <ComplianceBadge status={contract.complianceStatus} />
+            </>
+          )
+        }
       />
 
       <div className="px-5 py-8 sm:px-8">

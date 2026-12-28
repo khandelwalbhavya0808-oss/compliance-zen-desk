@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Check, ExternalLink, MessageSquare, Pencil, Sparkles, X, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
-import { PageHeader } from "@/components/app-shell";
+import { PageHeader, SampleTag } from "@/components/app-shell";
 import { ActionButton, TextareaInput } from "@/components/actions";
 import { AsyncSection, DefinitionRow, FormNotice, Panel, PanelBody } from "@/components/panels";
 import {
@@ -158,7 +158,9 @@ function IssueWorkspace() {
         setDraftText(null);
         setEditing(false);
         toast.success("Draft prepared for review", {
-          description: `${result.provider} · confidence ${Math.round(result.confidence * 100)}%. It still needs human approval.`,
+          description: result.fellBackToRulePack
+            ? `The language model was unavailable, so the jurisdiction rule pack drafted this instead. It still needs human approval.`
+            : `${result.provider} · confidence ${Math.round(result.confidence * 100)}%. It still needs human approval.`,
         });
       },
       onError: (error) => toast.error(error.message),
@@ -201,6 +203,7 @@ function IssueWorkspace() {
         actions={
           detail && (
             <>
+              <SampleTag sample={detail.isSample} />
               <SeverityBadge severity={detail.severity} />
               <FindingBadge type={detail.findingType} />
               <IssueBadge status={detail.status} />

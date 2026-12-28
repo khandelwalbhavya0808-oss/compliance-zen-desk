@@ -2,7 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
-import { PageHeader, RequirePermission } from "@/components/app-shell";
+import { PageHeader, RequirePermission, SampleTag } from "@/components/app-shell";
 import { ActionButton, TextareaInput, TextInput } from "@/components/actions";
 import {
   AsyncSection,
@@ -49,7 +49,14 @@ function EmployeeDetail() {
         title={employee?.name ?? "Employee"}
         description="Compliance-relevant employment details only."
         back={{ to: "/app/employees", label: "All employees" }}
-        actions={employee && <ComplianceBadge status={employee.complianceStatus} />}
+        actions={
+          employee && (
+            <>
+              <SampleTag sample={employee.isSample} />
+              <ComplianceBadge status={employee.complianceStatus} />
+            </>
+          )
+        }
       />
 
       <div className="px-5 py-8 sm:px-8">

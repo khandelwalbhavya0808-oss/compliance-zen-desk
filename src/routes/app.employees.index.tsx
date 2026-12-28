@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Search, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
-import { PageHeader, RequirePermission } from "@/components/app-shell";
+import { PageHeader, RequirePermission, SampleTag } from "@/components/app-shell";
 import { ActionButton, SelectInput, TextInput } from "@/components/actions";
 import { AsyncSection, EmptyState, FormNotice, Panel, PanelBody } from "@/components/panels";
 import { ComplianceBadge, CountryTag, InlineNote, MonitoringTag } from "@/components/status";
@@ -114,8 +114,11 @@ function Employees() {
                       className="grid gap-2 px-5 py-4 transition-colors hover:bg-secondary/50 lg:grid-cols-[1.3fr_1fr_1.2fr_1fr_1fr] lg:items-center lg:gap-4"
                     >
                       <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium text-ink">
-                          {employee.name}
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-sm font-medium text-ink">
+                            {employee.name}
+                          </span>
+                          <SampleTag sample={employee.isSample} />
                         </span>
                         <span className="block truncate text-xs text-muted-foreground">
                           {employee.jobTitle}

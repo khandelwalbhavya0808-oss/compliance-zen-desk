@@ -256,6 +256,19 @@ export function PageHeader({
   );
 }
 
+/**
+ * Labels a sample record — the guided first run's employee, contract and the
+ * issues raised on them — so nobody mistakes it for their own staff. Inside the
+ * demo organisation everything is sample data and the sidebar already says so,
+ * so the per-record label is left out there.
+ */
+export function SampleTag({ sample }: { sample: boolean }) {
+  const session = useSession();
+  const demoOrganization = session.data?.authenticated && session.data.organization?.isDemo;
+  if (!sample || demoOrganization) return null;
+  return <DemoTag />;
+}
+
 /** Renders children only when the signed-in role holds the permission. */
 export function RequirePermission({
   permission,

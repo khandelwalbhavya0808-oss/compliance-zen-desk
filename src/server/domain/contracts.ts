@@ -38,6 +38,8 @@ export interface ContractSummary {
   openIssues: number;
   uploadedAt: string;
   lastReviewedAt: string | null;
+  /** Sample data (the guided first run or the demo seed), not a real contract. */
+  isSample: boolean;
 }
 
 interface ContractRow {
@@ -59,11 +61,12 @@ interface ContractRow {
   last_reviewed_at: string | null;
   actionable_issues: number;
   in_flight_issues: number;
+  is_demo: number;
 }
 
 const SUMMARY_SELECT = `
   SELECT c.id, c.organization_id, c.title, c.employee_id, c.country_code, c.contract_type, c.status,
-         c.uploaded_at, c.last_reviewed_at,
+         c.uploaded_at, c.last_reviewed_at, c.is_demo,
          e.name AS employee_name, e.job_title, e.employment_type, e.subdivision_code,
          ent.name AS entity_name,
          v.label AS version_label,
@@ -134,6 +137,7 @@ function toSummary(row: ContractRow): ContractSummary {
     openIssues: row.actionable_issues + row.in_flight_issues,
     uploadedAt: row.uploaded_at,
     lastReviewedAt: row.last_reviewed_at,
+    isSample: row.is_demo === 1,
   };
 }
 

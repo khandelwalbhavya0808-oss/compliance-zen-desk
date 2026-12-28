@@ -6,6 +6,7 @@ import { z } from "zod";
 import { mutation, query } from "./rpc";
 import { authorized, authorizedMutation } from "./guard";
 import { getDashboard } from "@/server/domain/dashboard";
+import { getSampleRecords } from "@/server/domain/sample";
 import {
   getOrganization,
   inviteUser,
@@ -32,9 +33,11 @@ import { SUBDIVISION_LABELS, subdivisionsFor } from "@/shared/jurisdictions";
 import { ROLES } from "@/shared/types";
 
 export const getOverview = query.handler(async () =>
-  authorized("dashboard.overview", "organization:read", (context) =>
-    getDashboard(context.organizationId),
-  ),
+  authorized("dashboard.overview", "organization:read", async (context) => ({
+    ...(await getDashboard(context.organizationId)),
+    // The guided first run's sample, so the dashboard can label and remove it.
+    sample: await getSampleRecords(context.organizationId),
+  })),
 );
 
 /**

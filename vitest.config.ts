@@ -21,6 +21,11 @@ export default defineConfig({
       DATABASE_URL: ":memory:",
       SEED_DEMO_DATA: "false",
       NODE_ENV: "test",
+      // A key exported in the developer's shell must never reach the suite:
+      // the seed drafts through the AI service, so a live key would mean real,
+      // billed API calls on every run. Tests that exercise the model path stub
+      // both the key and fetch.
+      ANTHROPIC_API_KEY: "",
     },
   },
 });

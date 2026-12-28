@@ -362,6 +362,36 @@ async function announce(source: SourceRecord, stored: StoredChange): Promise<voi
   }
 }
 
+/**
+ * Records the verified provisions already in force for one country — the
+ * curated baselines every monitoring run loads first — through the same
+ * store-and-assess steps a run uses. No source is contacted and no source's
+ * check status moves, so this never claims a check happened. Already-recorded
+ * provisions are skipped; returns how many were newly recorded.
+ *
+ * A fresh deployment that has not yet run a monitoring check has none of these
+ * on file, and a contract uploaded then would be assessed against nothing.
+ */
+export async function recordVerifiedProvisions(countryCode: string): Promise<number> {
+  const sources = await getDb().all<SourceRecord>(
+    `SELECT id, country_code, source_name, source_url, source_type, connector, last_checked_at
+     FROM regulatory_sources WHERE is_active = 1 AND country_code = ?`,
+    [countryCode],
+  );
+  let recorded = 0;
+  for (const source of sources) {
+    const definition = getSourceDefinition(source.country_code, source.source_name);
+    for (const entry of baselineEntries(definition)) {
+      const change = await storeEntry(source, entry);
+      if (!change) continue;
+      recorded += 1;
+      await assessChange(change.id);
+      await announce(source, change);
+    }
+  }
+  return recorded;
+}
+
 export async function runMonitoringCheck(options: RunOptions = {}): Promise<MonitoringOutcome> {
   const db = getDb();
   const runId = newId("run");

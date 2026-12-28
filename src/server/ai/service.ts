@@ -257,14 +257,32 @@ export async function generateDraftForIssue(
   let fellBack = false;
   let lastError: unknown;
 
-  for (const provider of providerChain()) {
+  const chain = providerChain();
+  for (const [index, provider] of chain.entries()) {
     try {
       result = await provider.analyze(input);
       break;
     } catch (error) {
       lastError = error;
       fellBack = true;
-      logger.warn("ai.provider_failed", { provider: provider.name, issueId });
+      // Logged as an error, not a warning: a model failure that falls back to the
+      // rule pack must be visible to whoever runs the deployment. Only the code
+      // and the user-safe message are recorded — provider-specific detail (HTTP
+      // status, API error type) is logged by the provider itself.
+      logger.error("ai.provider_failed", {
+        provider: provider.name,
+        issueId,
+        code: error instanceof AppError ? error.code : "unexpected",
+        // AppError messages are written to be user-safe; anything else (e.g. a
+        // JSON parse error) may quote response text, so only its name is kept.
+        reason:
+          error instanceof AppError
+            ? error.message
+            : error instanceof Error
+              ? error.name
+              : typeof error,
+        fallingBackTo: chain[index + 1]?.name ?? null,
+      });
     }
   }
 

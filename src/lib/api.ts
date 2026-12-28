@@ -73,6 +73,7 @@ import {
   markNotificationReadFn,
   setNotificationPreferenceFn,
 } from "@/api/notifications";
+import { createSampleContractFn, removeSampleDataFn } from "@/api/onboarding";
 
 export class ApiRequestError extends Error {
   readonly code: ApiError["code"];
@@ -340,6 +341,23 @@ export function useDeleteEmployee() {
   return useMutation({
     mutationFn: async (data: { employeeId: string; confirmName: string; reason?: string }) =>
       unwrap(await deleteEmployeeFn({ data })),
+    onSuccess: invalidate,
+  });
+}
+
+/** Guided first run: one sample UK employee and contract, run through the real pipeline. */
+export function useCreateSampleContract() {
+  const invalidate = useInvalidateWorkspace();
+  return useMutation({
+    mutationFn: async () => unwrap(await createSampleContractFn()),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRemoveSampleData() {
+  const invalidate = useInvalidateWorkspace();
+  return useMutation({
+    mutationFn: async () => unwrap(await removeSampleDataFn()),
     onSuccess: invalidate,
   });
 }

@@ -58,6 +58,8 @@ export interface IssueSummary {
   sourceUrl: string | null;
   hasDraft: boolean;
   draftConfidence: number | null;
+  /** Raised on sample data (the guided first run or the demo seed). */
+  isSample: boolean;
 }
 
 interface IssueRow {
@@ -92,6 +94,7 @@ interface IssueRow {
   jurisdiction_code: string | null;
   legal_citation: string | null;
   draft_confidence: number | null;
+  is_demo: number;
 }
 
 function parseList(raw: string | null | undefined): string[] {
@@ -111,7 +114,7 @@ const ISSUE_COLUMNS = `
   i.opened_at, i.contract_id, i.employee_id, i.finding_type, i.missing_information, i.jurisdiction_code,
   i.legal_citation,
   s.heading AS clause_heading,
-  c.title AS contract_title, c.country_code,
+  c.title AS contract_title, c.country_code, c.is_demo,
   v.label AS version_label,
   e.name AS employee_name, e.job_title, e.subdivision_code,
   ent.name AS entity_name,
@@ -177,6 +180,7 @@ function toSummary(row: IssueRow): IssueSummary {
     sourceUrl: row.source_url,
     hasDraft: row.draft_confidence !== null,
     draftConfidence: row.draft_confidence,
+    isSample: row.is_demo === 1,
   };
 }
 

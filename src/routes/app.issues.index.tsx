@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { ArrowRight } from "lucide-react";
 
-import { PageHeader } from "@/components/app-shell";
+import { PageHeader, SampleTag } from "@/components/app-shell";
 import { AsyncSection, EmptyState, Panel } from "@/components/panels";
 import {
   ConfidenceMeter,
@@ -107,8 +107,11 @@ function ReviewQueue() {
                       className="group grid gap-3 px-5 py-4 transition-colors hover:bg-secondary/50 lg:grid-cols-[1.4fr_1.3fr_0.9fr_0.9fr_0.9fr] lg:items-center lg:gap-4"
                     >
                       <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium text-ink">
-                          {issue.employeeName}
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-sm font-medium text-ink">
+                            {issue.employeeName}
+                          </span>
+                          <SampleTag sample={issue.isSample} />
                         </span>
                         <span className="block truncate text-xs text-muted-foreground">
                           {issue.jobTitle} · {issue.entityName}

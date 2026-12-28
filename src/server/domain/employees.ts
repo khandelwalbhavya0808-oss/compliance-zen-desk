@@ -45,6 +45,8 @@ export interface EmployeeSummary {
   contractType: string | null;
   complianceStatus: ComplianceStatus;
   openIssues: number;
+  /** Sample data (the guided first run or the demo seed), not a real person. */
+  isSample: boolean;
 }
 
 interface EmployeeRow {
@@ -65,12 +67,13 @@ interface EmployeeRow {
   contract_status: string | null;
   actionable_issues: number;
   in_flight_issues: number;
+  is_demo: number;
 }
 
 const EMPLOYEE_SELECT = `
   SELECT e.id, e.organization_id, e.name, e.job_title, e.country_code, e.subdivision_code, e.entity_id,
          e.employment_type,
-         e.status, e.start_date, e.left_on,
+         e.status, e.start_date, e.left_on, e.is_demo,
          ent.name AS entity_name,
          c.id AS contract_id, c.contract_type, c.status AS contract_status,
          (SELECT COUNT(*) FROM compliance_issues i
@@ -113,6 +116,7 @@ function toSummary(row: EmployeeRow): EmployeeSummary {
             })
           : "draft",
     openIssues: row.actionable_issues + row.in_flight_issues,
+    isSample: row.is_demo === 1,
   };
 }
 
@@ -449,6 +453,25 @@ export async function deleteEmployeePermanently(
     });
   }
 
+  return eraseEmployeeRecords(context, employee, {
+    action: "Deleted employee record",
+    reason: reason?.trim() || "Record added by mistake",
+  });
+}
+
+/**
+ * The deletion itself, shared by permanent deletion and by removing the guided
+ * first run's sample record. Callers check permission and ownership first.
+ * Cascades from the employee to contracts, versions, sections, issues, drafts
+ * and reviews; deletes notifications and stored files; writes one audit entry.
+ * The audit log itself is never touched.
+ */
+export async function eraseEmployeeRecords(
+  context: RequestContext,
+  employee: { id: string; name: string },
+  audit: { action: string; reason: string },
+): Promise<{ contractsDeleted: number; filesDeleted: number }> {
+  const employeeId = employee.id;
   const db = getDb();
   const organizationId = context.organizationId;
   const contractIds = (
@@ -495,12 +518,12 @@ export async function deleteEmployeePermanently(
       );
     }
     await auditAs(context, {
-      action: "Deleted employee record",
+      action: audit.action,
       entityType: "employee",
       entityId: employeeId,
       summary: employee.name,
       metadata: { contractsDeleted: contractIds.length, filesDeleted: documents.length },
-      reason: reason?.trim() || "Record added by mistake",
+      reason: audit.reason,
     });
   });
 

@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowRight, RefreshCw } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { ArrowRight, FileText, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
 import { PageHeader, RequirePermission } from "@/components/app-shell";
@@ -9,6 +9,7 @@ import { AsyncSection, EmptyState, Panel, StatTile } from "@/components/panels";
 import {
   ChangeBadge,
   CountryTag,
+  DemoTag,
   IssueBadge,
   MonitoringTag,
   SeverityBadge,
@@ -16,7 +17,13 @@ import {
 import { formatDate } from "@/lib/format";
 import { Effect, RelativeTime } from "@/components/time";
 import { useNow } from "@/hooks/use-now";
-import { useOverview, overviewQueryOptions, useRunMonitoring } from "@/lib/api";
+import {
+  useCreateSampleContract,
+  useOverview,
+  overviewQueryOptions,
+  useRemoveSampleData,
+  useRunMonitoring,
+} from "@/lib/api";
 
 export const Route = createFileRoute("/app/")({
   loader: ({ context }) => context.queryClient.ensureQueryData(overviewQueryOptions()),
@@ -37,6 +44,30 @@ function Overview() {
   const now = useNow();
   const overview = useOverview();
   const runMonitoring = useRunMonitoring();
+  const createSample = useCreateSampleContract();
+  const navigate = useNavigate();
+
+  function trySample() {
+    createSample.mutate(undefined, {
+      onSuccess: (result) => {
+        toast.success(
+          result.created ? "Sample contract checked" : "The sample contract is already set up",
+          {
+            description: `${result.issuesOpened} issue${result.issuesOpened === 1 ? "" : "s"} found against the verified UK rules. This is sample data — remove it from the overview when you are done.`,
+          },
+        );
+        if (result.issueId) {
+          void navigate({ to: "/app/issues/$issueId", params: { issueId: result.issueId } });
+        } else {
+          void navigate({
+            to: "/app/contracts/$contractId",
+            params: { contractId: result.contractId },
+          });
+        }
+      },
+      onError: (error) => toast.error(error.message),
+    });
+  }
 
   function check() {
     runMonitoring.mutate(undefined, {
@@ -105,6 +136,7 @@ function Overview() {
         <AsyncSection query={overview} empty={null} loadingLabel="Loading your compliance position">
           {(data) => (
             <div className="space-y-8">
+              {data.sample && <SampleNotice issueId={data.sample.issueId} />}
               <section className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
                 {/* Leads with the count and what's left to do, not a bare percentage —
                     a first-time HR user should read a to-do list, not a grade. */}
@@ -282,12 +314,26 @@ function Overview() {
                     title="No employees yet"
                     description="Add employees and upload their contracts to start monitoring."
                     action={
-                      <Link
-                        to="/app/employees"
-                        className="rounded-md bg-espresso px-4 py-2 text-sm font-medium text-primary-foreground"
-                      >
-                        Add employees
-                      </Link>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <Link
+                          to="/app/employees"
+                          className="rounded-md bg-espresso px-4 py-2 text-sm font-medium text-primary-foreground"
+                        >
+                          Add employees
+                        </Link>
+                        <RequirePermission permission="employees:write">
+                          <RequirePermission permission="contracts:upload">
+                            <ActionButton
+                              variant="secondary"
+                              loading={createSample.isPending}
+                              onClick={trySample}
+                              icon={<FileText className="h-4 w-4" />}
+                            >
+                              Try it with a sample UK contract
+                            </ActionButton>
+                          </RequirePermission>
+                        </RequirePermission>
+                      </div>
                     }
                   />
                 ) : (
@@ -335,5 +381,69 @@ function Metric({ label, value }: { label: string; value: ReactNode }) {
       <dt className="text-sm text-muted-foreground">{label}</dt>
       <dd className="font-mono text-sm font-semibold text-ink">{value}</dd>
     </div>
+  );
+}
+
+/**
+ * Shown while the guided first run's sample is in the workspace: what it is,
+ * where its finding is, and a one-step way to take it out again.
+ */
+function SampleNotice({ issueId }: { issueId: string | null }) {
+  const remove = useRemoveSampleData();
+  const [confirming, setConfirming] = useState(false);
+
+  function confirmRemove() {
+    remove.mutate(undefined, {
+      onSuccess: () => {
+        setConfirming(false);
+        toast.success("Sample data removed", {
+          description: "The sample employee, contract, file and its issues have been deleted.",
+        });
+      },
+      onError: (error) => toast.error(error.message),
+    });
+  }
+
+  return (
+    <section className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-card px-5 py-4">
+      <div className="max-w-2xl space-y-1.5">
+        <DemoTag />
+        <p className="text-sm leading-relaxed text-foreground">
+          This workspace includes one sample employee, Alex Morgan, and a sample UK contract,
+          checked by the same rules as your own uploads. They are not your staff.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {issueId && (
+          <Link
+            to="/app/issues/$issueId"
+            params={{ issueId }}
+            className="text-sm font-medium text-terracotta hover:underline"
+          >
+            Open the sample finding
+          </Link>
+        )}
+        <RequirePermission permission="employees:write">
+          {confirming ? (
+            <>
+              <ActionButton variant="danger" loading={remove.isPending} onClick={confirmRemove}>
+                Remove sample employee and contract
+              </ActionButton>
+              <ActionButton
+                variant="quiet"
+                disabled={remove.isPending}
+                onClick={() => setConfirming(false)}
+              >
+                Keep it
+              </ActionButton>
+            </>
+          ) : (
+            <ActionButton variant="secondary" onClick={() => setConfirming(true)}>
+              Remove sample data
+            </ActionButton>
+          )}
+        </RequirePermission>
+      </div>
+    </section>
   );
 }
