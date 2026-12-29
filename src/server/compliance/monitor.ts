@@ -392,6 +392,21 @@ export async function recordVerifiedProvisions(countryCode: string): Promise<num
   return recorded;
 }
 
+/**
+ * Records the verified provisions of every country that has any, through
+ * `recordVerifiedProvisions` — the same store-and-assess steps a monitoring
+ * run uses. Called at bootstrap so a fresh deployment can assess a contract
+ * on day one instead of after its first monitoring pass. Contacts no source.
+ */
+export async function recordAllVerifiedProvisions(): Promise<number> {
+  let recorded = 0;
+  for (const pack of JURISDICTION_PACKS) {
+    if (!pack.sources.some((source) => (source.baselines ?? []).length > 0)) continue;
+    recorded += await recordVerifiedProvisions(pack.countryCode);
+  }
+  return recorded;
+}
+
 export async function runMonitoringCheck(options: RunOptions = {}): Promise<MonitoringOutcome> {
   const db = getDb();
   const runId = newId("run");

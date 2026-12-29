@@ -27,8 +27,6 @@ import { GREAT_BRITAIN } from "@/shared/jurisdictions";
 import {
   completedYears,
   parseDate,
-  readQuantity,
-  sentenceContaining,
   type BaselineProvision,
   type ContractContext,
   type JurisdictionPack,
@@ -73,6 +71,211 @@ const NUMBER_WORDS: Record<string, number> = {
 
 const ANNUAL_LEAVE_KEY = "gb.wtr.annual-leave-minimum";
 
+/*
+ * Reading the entitlement out of a holiday clause.
+ *
+ * A holiday clause says several things about holiday, and usually only one of
+ * them is the entitlement:
+ *
+ *   7.1 The holiday year runs from 1 January to 31 December.            no figure
+ *   7.2 Holiday must be requested not less than fourteen days in advance. process
+ *   7.3 The Employee is entitled to twenty (20) days in each holiday year. entitlement
+ *
+ * Stopping at the first sentence that mentions holiday misses 7.3; taking the
+ * first sentence with a number of days reports 7.2's booking notice as the
+ * entitlement — a confident, wrong finding. So every sentence is considered,
+ * and a figure is only read from one that states an entitlement, tried in this
+ * order:
+ *
+ *   1. Entitlement wording — "is entitled to", "entitlement is", "shall
+ *      receive" — read from that phrase up to the next comma or conjunction.
+ *   2. A figure written against the leave itself — "25 days' holiday",
+ *      "Holiday entitlement: 20 days" (schedule rows).
+ *   3. Failing both, a plain statement of a figure — "Paid holiday for each
+ *      holiday year is twenty (20) days" — provided it is not phrased as an
+ *      obligation or permission ("must", "may"), which is how process reads.
+ *
+ * Whatever the tier, nothing is read from wording about booking, carrying over,
+ * capping, paying or closing (PROCEDURE), about another kind of leave
+ * (OTHER_LEAVE), or about extra days for service (INCREMENT); working patterns
+ * and accrual rates ("four (4) days per week", "1.67 days per month") are
+ * removed before any figure is read. When nothing qualifies, the rule says it
+ * could not read the entitlement instead of guessing or staying silent.
+ */
+
+const UNIT_WORDS = "one|two|three|four|five|six|seven|eight|nine";
+const LEAVE_NUMBER_WORDS: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+};
+
+/** A figure: "20", "5.6", "twenty", "twenty-eight", "twenty (20)", "20 (twenty)". */
+const AMOUNT = String.raw`\b(\d+(?:\.\d+)?|(?:twenty|thirty|forty)(?:[\s-](?:${UNIT_WORDS}))?|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|${UNIT_WORDS})\b(?:\s*\(([^)]{1,20})\))?`;
+const DAYS = String.raw`(?:working\s+|calendar\s+)?days?\b`;
+const WEEKS = String.raw`weeks?\b`;
+
+/** Working patterns and accrual rates, which are never an annual entitlement. */
+const RATE = new RegExp(
+  String.raw`${AMOUNT}\s*(?:${DAYS}|${WEEKS})\s+(?:per|a|an|each|every|in\s+(?:each|every|any))\s+(?:complete(?:d)?\s+|calendar\s+)?(?:week|month|quarter|fortnight)\b|\b[\w()]+[\s-]day\s+(?:working\s+)?week\b`,
+  "gi",
+);
+
+const LEAVE_NOUN = /\b(?:annual\s+leave|holidays?|vacation)\b/i;
+
+/** Entitlement wording: what the employee is given, not how it is used. */
+const ENTITLEMENT_WORDING =
+  /\b(?:entitle(?:d|ment)|(?:shall|will)\s+(?:receive|have|be\s+(?:given|granted|allowed))|(?:is|are)\s+(?:given|granted|allowed)|receives?|may\s+take)\b/i;
+
+/** How holiday is booked, carried over, capped, paid or forfeited — process, not entitlement. */
+const PROCEDURE =
+  /\b(?:request\w*|book\w*|appl(?:y|ies|ied|ication)|approv\w*|authori[sz]\w*|advance|notice|notif\w*|carr(?:y|ies|ied)|carry-over|roll\w*\s+over|forfeit\w*|lieu|deduct\w*|consecutiv\w*|at\s+(?:any\s+one|a|one)\s+time|(?:no|not)\s+more\s+than|maximum|clos(?:e|es|ed|ure)|shut\s*-?\s*down|reserv\w*|calculat\w*|average|reference\s+period|pay|payment)\b/i;
+
+/** Other kinds of leave a holiday clause often covers too. */
+const OTHER_LEAVE =
+  /\b(?:sick\w*|ill|illness|incapacity|injur\w*|medical|compassionate|bereavement|dependants?|emergenc\w*|maternity|paternity|parental|adoption|jury|study|training|unpaid|time\s+off)\b/i;
+
+/** Extra days on top of the base entitlement, e.g. for length of service. */
+const INCREMENT =
+  /\b(?:additional|extra|further)\b|\byears?\s+of\s+(?:continuous\s+)?service\b|\blong[\s-]service\b/i;
+
+/** Where an entitlement phrase ends: the next comma, semicolon or joining word. */
+const PHRASE_END = /[,;]|\s(?:and|but|which|provided|save|except|subject|unless)\b/i;
+
+/** Obligation or permission — the voice of process, used to rule out tier 3. */
+const MODAL = /\b(?:must|may|should|can|cannot|need|needs)\b/i;
+
+/** A figure written against the leave: "twenty (20) days' paid annual leave", "Holiday: 20 days". */
+const FIGURE_BEFORE_LEAVE = new RegExp(
+  String.raw`${AMOUNT}\s*(?:${DAYS}|${WEEKS})['’]?\s+(?:of\s+)?(?:paid\s+)?(?:annual\s+)?(?:leave|holidays?|vacation)\b`,
+  "i",
+);
+const LEAVE_THEN_FIGURE = new RegExp(
+  String.raw`\b(?:annual\s+leave|holidays?|vacation)(?:\s+entitlement)?\s*[:–-]\s*${AMOUNT}\s*(?:${DAYS}|${WEEKS})`,
+  "i",
+);
+
+/** Headings of clauses about some other leave that mention holiday only in passing. */
+const OTHER_LEAVE_HEADING =
+  /sick|\bill\b|illness|maternity|paternity|parental|adoption|family|compassionate|bereavement|dependant/i;
+
+/**
+ * Splits a clause into sentences the way the other packs do, and also at a line
+ * that starts a numbered sub-clause, a lettered item or a "Label:" row, so
+ * schedule rows without full stops are read one at a time. A wrapped line is
+ * not split, so "… in addition to" on the next line still belongs to its sentence.
+ */
+function leaveSentences(body: string): string[] {
+  return body
+    .split(/(?<=[.;])\s+|\n(?=\s*(?:\d+(?:\.\d+)+\.?\s|\(?[a-z]\)\s|[A-Z][A-Za-z ]{1,40}:\s))/)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 0);
+}
+
+function toNumber(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const text = raw.trim().toLowerCase();
+  if (/^\d+(?:\.\d+)?$/.test(text)) return Number(text);
+  const [tens, ones] = text.split(/[\s-]+/);
+  const base = tens ? LEAVE_NUMBER_WORDS[tens] : undefined;
+  if (base === undefined) return null;
+  if (!ones) return base;
+  const unit = LEAVE_NUMBER_WORDS[ones];
+  return unit === undefined ? null : base + unit;
+}
+
+/** Reads "twenty (20) days", "28 days'" or "5.6 weeks" from text with rates already removed. */
+function readAmount(text: string, unit: "day" | "week"): number | null {
+  const match = new RegExp(`${AMOUNT}\\s*${unit === "day" ? DAYS : WEEKS}`, "i").exec(text);
+  if (!match) return null;
+  // Digits in brackets win: "twenty (20)" is read from the 20.
+  return toNumber(match[2]) ?? toNumber(match[1]);
+}
+
+const withoutRates = (text: string) => text.replace(RATE, " ");
+const hasFigure = (text: string) =>
+  readAmount(text, "week") !== null || readAmount(text, "day") !== null;
+const isProcessOrOtherLeave = (text: string) =>
+  PROCEDURE.test(text) || OTHER_LEAVE.test(text) || INCREMENT.test(text);
+
+interface Entitlement {
+  /** The whole sentence, quoted as the affected text. */
+  sentence: string;
+  /** The words the figure is read from. */
+  figure: string;
+}
+
+/** Tier 1: the phrase that follows entitlement wording, if it carries a figure. */
+function entitlementPhrase(sentence: string): string | null {
+  const text = withoutRates(sentence);
+  const wording = ENTITLEMENT_WORDING.exec(text);
+  if (!wording) return null;
+  const rest = text.slice(wording.index);
+  const end = rest.slice(wording[0].length).search(PHRASE_END);
+  const phrase = end === -1 ? rest : rest.slice(0, wording[0].length + end);
+  if (isProcessOrOtherLeave(phrase) || !hasFigure(phrase)) return null;
+  return phrase;
+}
+
+/** The sentence in a clause that states the annual leave entitlement, if one can be read. */
+function findEntitlement(body: string): Entitlement | null {
+  const candidates = leaveSentences(body).filter((sentence) => LEAVE_NOUN.test(sentence));
+
+  for (const sentence of candidates) {
+    const phrase = entitlementPhrase(sentence);
+    if (phrase) return { sentence, figure: phrase };
+  }
+
+  for (const sentence of candidates) {
+    if (isProcessOrOtherLeave(sentence)) continue;
+    const text = withoutRates(sentence);
+    const match = FIGURE_BEFORE_LEAVE.exec(text) ?? LEAVE_THEN_FIGURE.exec(text);
+    if (match) return { sentence, figure: match[0] };
+  }
+
+  for (const sentence of candidates) {
+    if (isProcessOrOtherLeave(sentence) || MODAL.test(sentence)) continue;
+    const text = withoutRates(sentence);
+    if (hasFigure(text)) return { sentence, figure: text };
+  }
+
+  return null;
+}
+
+/**
+ * Whether a clause is the one about annual leave, as opposed to a sickness or
+ * family-leave clause that mentions holiday in passing. Only then does an
+ * unreadable entitlement become a finding.
+ */
+function isAnnualLeaveClause(clause: { heading: string; body: string }): boolean {
+  // "Holidays and family leave" is still the holiday clause.
+  if (/holiday|annual leave|vacation/i.test(clause.heading)) return true;
+  if (OTHER_LEAVE_HEADING.test(clause.heading)) return false;
+  return (
+    /\bleave\b/i.test(clause.heading) ||
+    /annual leave|holiday (?:entitlement|year)|paid holiday/i.test(clause.body)
+  );
+}
+
 const annualLeave: RegulationRule = {
   key: ANNUAL_LEAVE_KEY,
   countryCode: "GB",
@@ -84,7 +287,7 @@ const annualLeave: RegulationRule = {
   jurisdictionLevel: "national",
   verificationStatus: "verified",
   lastVerified: VERIFIED_ON,
-  version: "1",
+  version: "2",
   requirements: [
     "A worker is entitled to at least 5.6 weeks' paid annual leave in each leave year (4 weeks plus an additional 1.6 weeks).",
     "The combined entitlement is capped at 28 days, so a worker on a five-day week is entitled to 28 days.",
@@ -101,25 +304,55 @@ const annualLeave: RegulationRule = {
     context.employmentType !== "contractor",
   evaluate: (clause, context) => {
     if (!/annual leave|holiday/i.test(clause.body)) return null;
-    const sentence = sentenceContaining(clause.body, /annual leave|holiday entitlement|holiday/i);
-    if (/sick/i.test(sentence)) return null;
-
-    const weeks = readQuantity(sentence, /weeks?/);
-    if (weeks !== null && weeks >= STATUTORY_LEAVE_WEEKS) return null;
-
-    const days = readQuantity(sentence, /(?:working\s+)?days?/);
-    if (days === null || days >= STATUTORY_LEAVE_CAP) return null;
-
     const instrument = isNorthernIreland(context) ? LEAVE_INSTRUMENT.ni : LEAVE_INSTRUMENT.gb;
 
+    const entitlement = findEntitlement(clause.body);
+    if (!entitlement) {
+      // A missed entitlement must never read as compliant: say what is missing.
+      if (!isAnnualLeaveClause(clause)) return null;
+      const refersElsewhere =
+        /schedule|appendix|annex|statement of (?:main )?(?:terms|particulars)|particulars/i.test(
+          clause.body,
+        );
+      return {
+        affectedText: clause.body.trim(),
+        findingType: "needs_information",
+        missingInformation: [
+          "The employee's annual leave entitlement, as a number of days or weeks in each leave year.",
+        ],
+        explanation: `The clause deals with annual leave, but no entitlement could be read from it: none of its sentences states the number of days or weeks of paid leave the employee receives in each leave year${
+          refersElsewhere
+            ? " (it appears to refer to another part of the contract for the figure)"
+            : ""
+        }. Under ${instrument} the minimum is 5.6 weeks, capped at 28 days, so the entitlement needs to be confirmed against that figure.`,
+      };
+    }
+
+    const { sentence, figure } = entitlement;
+
+    // Weeks before days, as written: "5.6 weeks" or more is compliant on any pattern.
+    const weeks = readAmount(figure, "week");
+    if (weeks !== null && weeks >= STATUTORY_LEAVE_WEEKS) return null;
+
+    const statedDays = readAmount(figure, "day");
+    if (statedDays !== null && statedDays >= STATUTORY_LEAVE_CAP) return null;
+
     if (context.daysPerWeek === null) {
+      const stated = statedDays !== null ? `${statedDays} days` : `${weeks} weeks`;
       return {
         affectedText: sentence,
         findingType: "needs_information",
         missingInformation: ["The number of days the employee works each week."],
-        explanation: `The clause gives ${days} days of annual leave. Under ${instrument} the minimum is 5.6 weeks, capped at 28 days, so whether ${days} days is enough depends on how many days a week the employee works — which the contract does not state.`,
+        explanation: `The clause gives ${stated} of annual leave. Under ${instrument} the minimum is 5.6 weeks, capped at 28 days, so whether ${stated} is enough depends on how many days a week the employee works — which the contract does not state.`,
       };
     }
+
+    // A figure given only in weeks is converted at the employee's own pattern.
+    const days = statedDays ?? Math.round((weeks as number) * context.daysPerWeek * 10) / 10;
+    const stated =
+      statedDays !== null
+        ? `${days} days`
+        : `${weeks} weeks (${days} days on a ${context.daysPerWeek}-day week)`;
 
     const required = Math.min(
       STATUTORY_LEAVE_CAP,
@@ -138,7 +371,7 @@ const annualLeave: RegulationRule = {
         missingInformation: [
           "How many public or bank holidays the employer gives as paid leave on top of the stated days.",
         ],
-        explanation: `The clause gives ${days} days plus public or bank holidays. For a ${context.daysPerWeek}-day week the minimum under ${instrument} is ${required} days, and paid bank holidays count towards it, so the total depends on how many bank holidays are paid.`,
+        explanation: `The clause gives ${stated} plus public or bank holidays. For a ${context.daysPerWeek}-day week the minimum under ${instrument} is ${required} days, and paid bank holidays count towards it, so the total depends on how many bank holidays are paid.`,
       };
     }
 
@@ -148,7 +381,7 @@ const annualLeave: RegulationRule = {
     return {
       affectedText: sentence,
       findingType: "discrepancy",
-      explanation: `The clause gives ${days} days of paid annual leave${
+      explanation: `The clause gives ${stated} of paid annual leave${
         inclusive ? " including public and bank holidays" : ""
       }. For a worker on a ${context.daysPerWeek}-day week, ${instrument} require at least 5.6 weeks — ${required} days — and bank holidays count towards that figure rather than on top of it. The written entitlement is ${
         Math.round((required - days) * 10) / 10
@@ -253,7 +486,7 @@ const minimumNotice: RegulationRule = {
       return {
         affectedText: summary,
         findingType: "discrepancy",
-        explanation: `The clause allows termination without notice for reasons other than conduct. ${instrument} require at least one week's notice once the employee has one month's continuous employment; only termination for the other party's conduct is excepted.`,
+        explanation: `The clause allows termination without notice for reasons other than conduct. ${instrument.charAt(0).toUpperCase()}${instrument.slice(1)} requires at least one week's notice once the employee has one month's continuous employment; only termination for the other party's conduct is excepted.`,
       };
     }
 
@@ -275,7 +508,7 @@ const minimumNotice: RegulationRule = {
       return {
         affectedText: sentence,
         findingType: "discrepancy",
-        explanation: `The clause provides "${notice.text}". Once the employee has one month's continuous employment, ${instrument} require at least one week's notice from the employer, so the contractual period is below the statutory minimum and cannot be relied on.`,
+        explanation: `The clause provides "${notice.text}". Once the employee has one month's continuous employment, ${instrument} requires at least one week's notice from the employer, so the contractual period is below the statutory minimum and cannot be relied on.`,
       };
     }
 
@@ -299,7 +532,7 @@ const minimumNotice: RegulationRule = {
       findingType: "discrepancy",
       explanation: `The clause provides "${notice.text}". With ${years} complete year${
         years === 1 ? "" : "s"
-      } of continuous employment, ${instrument} require at least ${required} week${
+      } of continuous employment, ${instrument} requires at least ${required} week${
         required === 1 ? "" : "s"
       }' notice from the employer, which is longer than the contractual period.`,
     };

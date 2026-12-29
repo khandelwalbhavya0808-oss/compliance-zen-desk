@@ -87,7 +87,7 @@ describe("guided first run for a brand-new organisation", () => {
     owner = await freshOrganization();
   });
 
-  it("starts from nothing: no staff, no contracts, no UK provisions on file", async () => {
+  it("starts with no staff or contracts, but with the verified UK provisions already on file", async () => {
     expect(await counts(owner.organizationId)).toEqual({
       employees: 0,
       contracts: 0,
@@ -95,10 +95,15 @@ describe("guided first run for a brand-new organisation", () => {
       documents: 0,
       issues: 0,
     });
-    const provisions = await getDb().get<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM regulatory_changes WHERE country_code = 'GB'",
+    // Recorded by the bootstrap, so a contract can be assessed before the
+    // first monitoring pass: only verified provisions in force, no news.
+    const provisions = await getDb().all<{ change_kind: string; verification_status: string }>(
+      "SELECT change_kind, verification_status FROM regulatory_changes WHERE country_code = 'GB'",
     );
-    expect(provisions?.n).toBe(0);
+    expect(provisions.length).toBeGreaterThan(0);
+    for (const row of provisions) {
+      expect(row).toEqual({ change_kind: "baseline", verification_status: "verified" });
+    }
   });
 
   it("one click opens at least one genuine compliance issue with its statutory citation", async () => {

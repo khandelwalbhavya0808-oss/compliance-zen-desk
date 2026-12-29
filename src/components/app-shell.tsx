@@ -117,7 +117,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <p className="mt-1 truncate text-sm font-medium text-ink">{organization?.name ?? "—"}</p>
           <p className="text-xs text-muted-foreground">
             {organization
-              ? `${organization.entityCount} entities · ${organization.countryCount} countries`
+              ? `${organization.entityCount} ${organization.entityCount === 1 ? "entity" : "entities"} · ${organization.countryCount} ${organization.countryCount === 1 ? "country" : "countries"}`
               : "—"}
           </p>
           {organization?.isDemo && (

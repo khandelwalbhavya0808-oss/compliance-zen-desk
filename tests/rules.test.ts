@@ -181,6 +181,126 @@ describe("UK statutory annual leave", () => {
       )?.findingType,
     ).toBe("discrepancy");
   });
+
+  function holidays(body: string): ClauseInput {
+    return { id: "sec_test", category: "leave", heading: "7. Holidays", body };
+  }
+
+  const HOLIDAY_YEAR = "7.1 The holiday year runs from 1 January to 31 December in each year.";
+  const BOOKING = "7.2 Holiday must be requested not less than fourteen days in advance.";
+
+  it("reads the entitlement past a holiday-year sentence and a booking notice", () => {
+    const finding = leave.evaluate(
+      holidays(
+        `${HOLIDAY_YEAR}\n${BOOKING}\n7.3 The Employee is entitled to twenty (20) days in each holiday year, inclusive of all bank and public holidays.`,
+      ),
+      context({ daysPerWeek: 4 }),
+    );
+    expect(finding?.findingType).toBe("discrepancy");
+    expect(finding?.affectedText).toMatch(/^7\.3 /);
+    expect(finding?.explanation).toMatch(/20 days.*22\.4 days/s);
+  });
+
+  it.each([
+    ["in words", BOOKING],
+    ["in digits", "7.2 Holiday must be requested at least 14 days in advance."],
+    ["as notice", "7.2 The Employee must give 14 days' notice of any holiday."],
+  ])("never reads a booking period %s as the entitlement", (_label, booking) => {
+    const finding = leave.evaluate(holidays(`${HOLIDAY_YEAR}\n${booking}`), context());
+    expect(finding?.findingType).toBe("needs_information");
+    expect(finding?.explanation).not.toMatch(/fourteen|\b14\b/);
+  });
+
+  it.each([
+    ["carry-over", "Up to five (5) days of unused holiday entitlement may be carried over."],
+    ["an accrual rate", "Holiday accrues at the rate of 1.67 days per complete month."],
+    ["a working pattern", "Holiday is calculated on a four-day working week."],
+    ["a cap on taking it", "No more than ten (10) days of holiday may be taken at any one time."],
+    [
+      "another kind of leave",
+      "The Employee is entitled to two (2) days' compassionate leave in each holiday year.",
+    ],
+    [
+      "a service increment",
+      "The Employee is entitled to one (1) additional day of holiday for each year of service.",
+    ],
+    [
+      "pay in lieu",
+      "On termination the Employee will receive payment in lieu of untaken holiday for 3 days.",
+    ],
+    ["a closure", "The Company closes for three (3) days at Christmas, which count as holiday."],
+  ])("does not read %s as the entitlement", (_label, trap) => {
+    // The trap comes first; the real entitlement after it is compliant.
+    expect(
+      leave.evaluate(
+        holidays(`${trap} The Employee is entitled to twenty-eight (28) days' paid holiday.`),
+        context(),
+      ),
+    ).toBeNull();
+    // On its own, the trap leaves no readable entitlement.
+    expect(leave.evaluate(holidays(trap), context())?.findingType).toBe("needs_information");
+  });
+
+  it("reads a schedule row and a plain statement of the figure", () => {
+    expect(
+      leave.evaluate(
+        clause(
+          "leave",
+          "Days of work: Monday to Friday\nHoliday entitlement: 20 days\nHoliday year: calendar year",
+        ),
+        context(),
+      )?.affectedText,
+    ).toBe("Holiday entitlement: 20 days");
+    expect(
+      leave.evaluate(
+        holidays(
+          "Paid holiday for each holiday year is twenty (20) days, including bank holidays.",
+        ),
+        context(),
+      )?.findingType,
+    ).toBe("discrepancy");
+  });
+
+  it("checks an entitlement given only in weeks against the working pattern", () => {
+    const short = leave.evaluate(
+      clause("leave", "The Employee is entitled to four weeks' paid annual leave."),
+      context(),
+    );
+    expect(short?.findingType).toBe("discrepancy");
+    expect(short?.explanation).toMatch(/4 weeks \(20 days on a 5-day week\)/);
+    expect(
+      leave.evaluate(
+        clause("leave", "The Employee is entitled to 5.6 weeks' paid annual leave."),
+        context({ daysPerWeek: null }),
+      ),
+    ).toBeNull();
+  });
+
+  it("asks for the entitlement when a holiday clause states none", () => {
+    const finding = leave.evaluate(
+      holidays(`${HOLIDAY_YEAR} Holiday entitlement is set out in Schedule 1.`),
+      context(),
+    );
+    expect(finding?.findingType).toBe("needs_information");
+    expect(finding?.missingInformation).toEqual([
+      "The employee's annual leave entitlement, as a number of days or weeks in each leave year.",
+    ]);
+    expect(finding?.explanation).toMatch(/Working Time Regulations 1998/);
+  });
+
+  it("stays quiet on a sickness clause that mentions holiday in passing", () => {
+    expect(
+      leave.evaluate(
+        {
+          id: "sec_test",
+          category: "leave",
+          heading: "8. Sickness absence",
+          body: "If the Employee falls ill during booked holiday, the days will be treated as sickness absence. Holiday continues to accrue during sickness.",
+        },
+        context(),
+      ),
+    ).toBeNull();
+  });
 });
 
 describe("UK statutory minimum notice", () => {
@@ -195,7 +315,9 @@ describe("UK statutory minimum notice", () => {
       context(),
     );
     expect(finding?.findingType).toBe("discrepancy");
-    expect(finding?.explanation).toMatch(/section 86 of the Employment Rights Act 1996/);
+    expect(finding?.explanation).toMatch(
+      /section 86 of the Employment Rights Act 1996 requires at least one week's notice/,
+    );
   });
 
   it("cites Article 118 for Northern Ireland", () => {
@@ -207,7 +329,17 @@ describe("UK statutory minimum notice", () => {
       context({ subdivisionCode: "GB-NIR" }),
     );
     expect(finding?.explanation).toMatch(
-      /Article 118 of the Employment Rights \(Northern Ireland\) Order 1996/,
+      /Article 118 of the Employment Rights \(Northern Ireland\) Order 1996 requires at least one week's notice/,
+    );
+  });
+
+  it("starts a sentence with a capital when the instrument opens it", () => {
+    const finding = notice.evaluate(
+      clause("notice_period", "The Company may terminate the employment without notice."),
+      context(),
+    );
+    expect(finding?.explanation).toMatch(
+      /\. Section 86 of the Employment Rights Act 1996 requires at least one week's notice/,
     );
   });
 
@@ -221,7 +353,7 @@ describe("UK statutory minimum notice", () => {
       context({ startDate: yearsAgo(5) }),
     );
     expect(longService?.findingType).toBe("discrepancy");
-    expect(longService?.explanation).toMatch(/at least 5 weeks/);
+    expect(longService?.explanation).toMatch(/1996 requires at least 5 weeks/);
   });
 
   it("caps the requirement at twelve weeks", () => {
@@ -362,6 +494,152 @@ describe("India gratuity", () => {
   });
 });
 
+describe("Ireland statutory sick leave", () => {
+  const sick = rule("ie.sick-leave.statutory-days");
+  const irish = (overrides: Partial<ContractContext> = {}) =>
+    context({ countryCode: "IE", subdivisionCode: null, ...overrides });
+  const sickClause = (body: string, heading = "12. Sick Leave"): ClauseInput => ({
+    id: "sec_test",
+    category: "leave",
+    heading,
+    body,
+  });
+
+  it("flags the five-day figure in the Northbeam template", () => {
+    const finding = sick.evaluate(
+      sickClause(
+        "The Employee is entitled to five (5) days of statutory sick pay in each calendar year, subject to certification. Any additional discretionary sick pay is at the absolute discretion of the Company.",
+      ),
+      irish(),
+    );
+    expect(finding?.findingType).toBe("discrepancy");
+    expect(finding?.affectedText).toMatch(/^The Employee is entitled to five \(5\) days/);
+    expect(finding?.explanation).toMatch(/states 5 days/);
+    expect(finding?.explanation).toMatch(/7 days/);
+  });
+
+  it("accepts seven days or more", () => {
+    expect(
+      sick.evaluate(
+        sickClause("The Employee is entitled to seven (7) days of statutory sick pay each year."),
+        irish(),
+      ),
+    ).toBeNull();
+    expect(
+      sick.evaluate(
+        sickClause("Sick pay is paid for up to 10 days in each calendar year."),
+        irish(),
+      ),
+    ).toBeNull();
+  });
+
+  it("reads the sick pay, not the annual leave, when one sentence gives both", () => {
+    const finding = sick.evaluate(
+      sickClause(
+        "The Employee is entitled to 21 days' annual leave and 3 days of statutory sick pay in each calendar year.",
+        "6. Leave",
+      ),
+      irish(),
+    );
+    expect(finding?.findingType).toBe("discrepancy");
+    expect(finding?.explanation).toMatch(/states 3 days/);
+  });
+
+  it("does not let a compliant annual leave figure hide a sick-pay breach in the next sentence", () => {
+    const finding = sick.evaluate(
+      sickClause(
+        "The Employee is entitled to 21 days' annual leave. The Employee is entitled to 3 days of statutory sick pay.",
+        "6. Leave",
+      ),
+      irish(),
+    );
+    expect(finding?.explanation).toMatch(/states 3 days/);
+    expect(finding?.affectedText).toBe("The Employee is entitled to 3 days of statutory sick pay.");
+  });
+
+  it.each([
+    [
+      "a notification deadline",
+      "Sick leave must be notified within 2 days of the first day of absence.",
+    ],
+    [
+      "a certification threshold",
+      "A medical certificate is required for sick leave of more than three (3) days.",
+    ],
+    ["waiting days", "No sick pay is paid for the first 3 days of sickness absence."],
+    ["a working pattern", "The Employee works five (5) days per week and is entitled to sick pay."],
+  ])("never reads %s as the entitlement", (_label, trap) => {
+    // Followed by a compliant entitlement: no finding at all.
+    expect(
+      sick.evaluate(
+        sickClause(`${trap} The Employee will receive sick pay for 7 days in each calendar year.`),
+        irish(),
+      ),
+    ).toBeNull();
+    // On its own: never a confident finding quoting the trap.
+    const alone = sick.evaluate(sickClause(trap), irish());
+    expect(alone?.findingType).toBe("needs_information");
+    expect(alone?.explanation).not.toMatch(/states \d+ days/);
+  });
+
+  it("ignores a discretionary company top-up when reading the statutory figure", () => {
+    expect(
+      sick.evaluate(
+        sickClause(
+          "The Company may pay an additional three (3) days of discretionary sick pay. The Employee is entitled to statutory sick pay in accordance with the law.",
+        ),
+        irish(),
+      ),
+    ).toBeNull();
+  });
+
+  it("stays quiet when the clause leaves the entitlement to the statute", () => {
+    expect(
+      sick.evaluate(
+        sickClause(
+          "The Employee must notify their manager of any sickness absence on the first day. Statutory sick pay is paid when the qualifying conditions are met.",
+          "7. Sickness Absence",
+        ),
+        irish(),
+      ),
+    ).toBeNull();
+  });
+
+  it("asks for information when a sickness clause states no readable entitlement", () => {
+    const finding = sick.evaluate(
+      sickClause("Sick pay is paid at the discretion of the Company."),
+      irish(),
+    );
+    expect(finding?.findingType).toBe("needs_information");
+    expect(finding?.missingInformation).toEqual([
+      "The number of days of paid statutory sick leave the employee is entitled to in each calendar year.",
+    ]);
+  });
+
+  it("asks for information when the only sick-pay figure is tied to a condition", () => {
+    const finding = sick.evaluate(
+      sickClause(
+        "After 13 weeks' service the Employee receives five (5) days of statutory sick pay.",
+      ),
+      irish(),
+    );
+    expect(finding?.findingType).toBe("needs_information");
+    expect(finding?.explanation).toMatch(/tied to a condition/);
+  });
+
+  it("stays quiet on a clause about something else that mentions sickness in passing", () => {
+    expect(
+      sick.evaluate(
+        sickClause(
+          "The Employee is entitled to 21 days' annual leave. Holiday interrupted by sickness may be taken later.",
+          "6. Annual Leave",
+        ),
+        irish(),
+      ),
+    ).toBeNull();
+  });
+});
+
 describe("pack integrity", () => {
   const OFFICIAL = [
     "https://www.legislation.gov.uk/",
@@ -448,6 +726,16 @@ describe("remediations satisfy their own rule", () => {
         "During employment and for a period of twelve (12) months following the termination of employment for any reason, the Employee shall not directly or indirectly engage in, or work for, any competing business anywhere in the United States.",
       ),
       context({ countryCode: "US", subdivisionCode: "US-CA" }),
+    ],
+    [
+      "ie.sick-leave.statutory-days",
+      {
+        id: "sec_test",
+        category: "leave",
+        heading: "12. Sick Leave",
+        body: "The Employee is entitled to five (5) days of statutory sick pay in each calendar year, subject to certification. Any additional discretionary sick pay is at the absolute discretion of the Company.",
+      },
+      context({ countryCode: "IE", subdivisionCode: null }),
     ],
     [
       "in.css-2020.gratuity",

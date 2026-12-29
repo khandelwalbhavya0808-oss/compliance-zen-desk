@@ -2,34 +2,23 @@
  * Application bootstrap.
  *
  * Runs once per process, before the first server function touches data:
- * migrations, the jurisdiction registry, and — on a fresh database — the
- * demonstration organisation. Memoised on a promise so concurrent first
+ * migrations, the jurisdiction registry and its verified provisions, and — on
+ * a fresh database — the demonstration organisation. Memoised on a promise so concurrent first
  * requests wait for the same run instead of racing each other into a
  * half-seeded database.
  */
 import { getDb } from "./db/driver";
-import { bootstrapJurisdictions } from "./compliance/monitor";
+import { bootstrapJurisdictions, recordAllVerifiedProvisions } from "./compliance/monitor";
 import { assertProductionConfig, env } from "./core/env";
+import { enforceStartupConfig } from "./core/startup-config";
 import { logger } from "./core/logger";
 import { seedDemoOrganization } from "./seed/demo";
 import { prepareDocumentStore } from "./documents/storage";
 
-let bootstrapPromise: Promise<void> | undefined;
+// Re-exported: callers and tests have always imported it from here.
+export { enforceStartupConfig };
 
-/**
- * In production an unsafe configuration is fatal. Without APP_SECRET the
- * committed development fallback would derive the document encryption key and
- * sign sessions, so stored contracts would be decryptable and sessions
- * forgeable by anyone with the source. Every problem is logged, then one error
- * naming them all is thrown before the database is touched. Outside production
- * problems are only logged, so local development and tests are unaffected.
- */
-export function enforceStartupConfig(problems: string[], isProduction: boolean): void {
-  for (const problem of problems) logger.error("bootstrap.config_problem", { problem });
-  if (isProduction && problems.length > 0) {
-    throw new Error(`Refusing to start in production: ${problems.join("; ")}`);
-  }
-}
+let bootstrapPromise: Promise<void> | undefined;
 
 async function run(): Promise<void> {
   enforceStartupConfig(assertProductionConfig(), env.isProduction);
@@ -39,6 +28,11 @@ async function run(): Promise<void> {
   // Creates the private contract bucket on first start; refuses a public one.
   await prepareDocumentStore();
   await bootstrapJurisdictions();
+  // The verified provisions in force, curated from the official text, so a
+  // contract uploaded before the first monitoring pass is still assessed.
+  // Recorded through the monitor's own path; no source is contacted.
+  const recorded = await recordAllVerifiedProvisions();
+  if (recorded > 0) logger.info("bootstrap.provisions_recorded", { recorded });
 
   if (env.seedDemoData) {
     try {
